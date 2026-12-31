@@ -855,8 +855,8 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     const dt = Math.min(delta, 0.05);
     const p = clamp01(progressRef.current);
 
-    // Mutually exclusive, non-merging scene timeline with clean breathing room gaps:
-    // 0.00-0.16 Confusion | 0.18-0.32 Sam enters | 0.35-0.50 Evidence | 0.53-0.67 Gate | 0.70-0.81 v1/v2 | 0.83-0.91 Celebration | 0.93-1.00 Logo
+    // Mutually exclusive, non-merging scene timeline — flows straight from v1/v2 into the ScopePilot reveal:
+    // 0.00-0.16 Confusion | 0.18-0.32 Sam enters | 0.35-0.50 Evidence | 0.53-0.67 Gate | 0.70-0.81 v1/v2 | 0.84-1.00 Logo Reveal
     const guideEnter = smoothstep(0.18, 0.30, p);
     const evIn = smoothstep(0.35, 0.40, p);
     const evOut = smoothstep(0.47, 0.51, p);
@@ -865,7 +865,7 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     const v1In = smoothstep(0.70, 0.74, p);
     const v2In = smoothstep(0.73, 0.76, p);
     const vOut = smoothstep(0.79, 0.82, p);
-    const reveal = smoothstep(0.93, 1.0, p);
+    const reveal = smoothstep(0.84, 0.93, p);
 
     // Emotion arc: expressions flip at the EXACT moment Sam says "Relax. Drop it here." (p === 0.24)!
     const samSpeaksAt = 0.24;
@@ -875,16 +875,13 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     } else if (p < 0.52) {
       moodRef.current = 'listening';
       lookYawRef.current = 0.24;
-    } else if (p < 0.82) {
-      // Natural impressed surprise when Decision D-01 is clicked — NOT celebrating early!
+    } else {
+      // Natural impressed surprise when Decision D-01 is clicked, then calm confident smiles into reveal
       moodRef.current = decisionResolved && p < 0.68 ? 'surprised' : 'confident';
       lookYawRef.current = p < 0.66 ? 0.1 : 0;
-    } else {
-      moodRef.current = 'celebrating';
-      lookYawRef.current = 0;
     }
-    guideMoodRef.current = p >= 0.82 ? 'celebrating' : 'confident';
-    celebrateVisRef.current = smoothstep(0.83, 0.86, p) * (1 - smoothstep(0.91, 0.94, p));
+    guideMoodRef.current = 'confident';
+    celebrateVisRef.current = 0;
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
 
     // Subtle 3-point cinematic lighting shift by story mood + cursor-follow specular sheen (zero lag!)

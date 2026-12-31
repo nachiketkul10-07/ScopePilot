@@ -407,12 +407,8 @@ export function LandingPage() {
       if (!(await playClipAsync('sam_baseline', runId))) return;
     }
 
-    // Beat 6: Celebration beat (flows smoothly right into logo reveal)
-    if (!(await smoothScrollToProgress(0.87, 1700, runId))) return;
-    if (!(await waitMs(950, runId))) return;
-
-    // Beat 7: Final ScopePilot logo reveal
-    if (!(await smoothScrollToProgress(0.985, 1800, runId))) return;
+    // Beat 6: Straight into final ScopePilot logo reveal & outro voiceover (no celebration pause!)
+    if (!(await smoothScrollToProgress(0.96, 1750, runId))) return;
     if (!(await playClipAsync('outro', runId))) return;
 
     autoPlayingRef.current = false;
@@ -520,16 +516,11 @@ export function LandingPage() {
             b.baseline = true;
             playClip('sam_baseline');
           }
-        } else if (v >= 0.83 && v < 0.92) {
+        } else if (v >= 0.84) {
           b.intro = false;
           b.sam = false;
           b.evidence = false;
           b.decision = false;
-          b.baseline = false;
-          b.outro = false;
-          if (activeClipRef.current) stopAllAudio();
-        } else if (v >= 0.92) {
-          b.intro = false;
           b.baseline = false;
           if (!b.outro) {
             b.outro = true;
@@ -538,7 +529,7 @@ export function LandingPage() {
         }
       }
 
-      if (v >= 0.93) {
+      if (v >= 0.84) {
         setPhase((prev) => (prev === 'reveal' ? prev : 'reveal'));
       } else if (v >= 0.53 && v <= 0.67) {
         setPhase((prev) => (prev === 'gate' ? prev : 'gate'));
