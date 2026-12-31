@@ -460,16 +460,13 @@ export function LandingPage() {
           </div>
 
           {/* Solid crisp incoming client message card dead-centered right on the front edge of the table */}
-          <div className="absolute inset-x-0 top-[61vh] flex justify-center z-30 px-4 pointer-events-none">
+          <div className="absolute inset-x-0 top-[63vh] flex justify-center z-30 px-4 pointer-events-none">
             <motion.div
               initial={false}
               animate={{ opacity: showIncomingMsg ? 1 : 0, y: showIncomingMsg ? 0 : 12 }}
               transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
               className="w-full max-w-lg"
             >
-              <p className="text-center text-[11px] sm:text-xs font-medium text-ink-muted mb-2 tracking-wide">
-                A client just sent a vague website brief — the team isn’t sure what to build first.
-              </p>
               <div className="bg-surface border border-teal-border rounded-2xl px-4 py-2.5 shadow-elevated">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-unclear-text">
