@@ -1,6 +1,7 @@
 import { AuthPage } from './pages/AuthPage';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
+import { CustomCursor } from './components/CustomCursor';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 import { LandingPage } from './pages/LandingPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -22,6 +23,7 @@ function WorkspaceLayout({ children }: { children: React.ReactNode }) {
 export function App() {
   return (
     <BrowserRouter>
+      <CustomCursor />
       <Routes>
         <Route path="/login" element={<AuthPage />} />
         <Route path="/register" element={<AuthPage register />} />
