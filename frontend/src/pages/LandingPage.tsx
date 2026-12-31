@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'framer-motion';
-import { ArrowRight, ChevronDown, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, ChevronDown, Pause, Play, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { SpeakerId, SpeakingState } from '../components/landing/ScopePilot3DStage';
 
@@ -55,6 +55,12 @@ export function LandingPage() {
   const [decisionResolved, setDecisionResolved] = useState(false);
   const [decisionOption, setDecisionOption] = useState<'on_submit' | 'after_approval'>('on_submit');
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const [autoPlaying, setAutoPlaying] = useState(false);
+
+  const autoPlayingRef = useRef(false);
+  const autoScrollRafRef = useRef<number | null>(null);
+  const autoStepTimerRef = useRef<number | null>(null);
+  const autoRunIdRef = useRef(0);
 
   const soundEnabledRef = useRef(false);
   const audioRef = useRef<Record<ClipKey, HTMLAudioElement> | null>(null);
@@ -232,11 +238,207 @@ export function LandingPage() {
     };
   }, []);
 
+    const cancelAutoPlay = () => {
+    autoRunIdRef.current += 1;
+    autoPlayingRef.current = false;
+    setAutoPlaying(false);
+    if (autoScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+    if (autoStepTimerRef.current !== null) {
+      window.clearTimeout(autoStepTimerRef.current);
+      autoStepTimerRef.current = null;
+    }
+  };
+
+  const smoothScrollToProgress = (targetP: number, durationMs: number, runId: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      const track = storyTrackRef.current;
+      if (!track || autoRunIdRef.current !== runId) {
+        resolve(false);
+        return;
+      }
+      const maxScroll = Math.max(0, track.scrollHeight - window.innerHeight);
+      const targetY = track.offsetTop + maxScroll * Math.max(0, Math.min(1, targetP));
+      const startY = window.scrollY;
+      const dist = targetY - startY;
+      if (Math.abs(dist) < 2) {
+        resolve(autoRunIdRef.current === runId);
+        return;
+      }
+      const t0 = performance.now();
+      const step = (now: number) => {
+        if (autoRunIdRef.current !== runId) {
+          resolve(false);
+          return;
+        }
+        const elapsed = now - t0;
+        const t = Math.min(1, elapsed / Math.max(1, durationMs));
+        // Weighted cubic ease-in-out for calm cinematic medium speed
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        window.scrollTo({ top: startY + dist * eased, behavior: 'auto' });
+        if (t < 1) {
+          autoScrollRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          autoScrollRafRef.current = null;
+          resolve(true);
+        }
+      };
+      autoScrollRafRef.current = window.requestAnimationFrame(step);
+    });
+  };
+
+  const waitMs = (ms: number, runId: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (autoRunIdRef.current !== runId) {
+        resolve(false);
+        return;
+      }
+      autoStepTimerRef.current = window.setTimeout(() => {
+        autoStepTimerRef.current = null;
+        resolve(autoRunIdRef.current === runId);
+      }, ms);
+    });
+  };
+
+  const playClipAsync = (key: ClipKey, runId: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (autoRunIdRef.current !== runId || !soundEnabledRef.current || !audioRef.current) {
+        resolve(autoRunIdRef.current === runId);
+        return;
+      }
+      const el = audioRef.current[key];
+      if (!el) {
+        resolve(true);
+        return;
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      if (activeClipRef.current && activeClipRef.current !== el) {
+        activeClipRef.current.pause();
+        activeClipRef.current.currentTime = 0;
+        activeClipRef.current.onended = null;
+      }
+      activeClipRef.current = el;
+      el.currentTime = 0;
+      const speaker = CLIP_SPEAKER[key];
+      let finished = false;
+      const done = (ok: boolean) => {
+        if (finished) return;
+        finished = true;
+        if (activeClipRef.current === el) {
+          activeClipRef.current = null;
+          stopLipMeter();
+        }
+        el.onended = null;
+        resolve(ok);
+      };
+      el.onended = () => done(autoRunIdRef.current === runId);
+      el.play()
+        .then(() => {
+          if (autoRunIdRef.current !== runId) {
+            el.pause();
+            done(false);
+            return;
+          }
+          if (speaker) startLipMeter(speaker);
+          else stopLipMeter();
+        })
+        .catch(() => done(autoRunIdRef.current === runId));
+    });
+  };
+
+  const startAutoStory = async () => {
+    cancelAutoPlay();
+    stopAllAudio();
+    const runId = autoRunIdRef.current;
+    autoPlayingRef.current = true;
+    setAutoPlaying(true);
+
+    // Ensure voice is enabled on user click so every beat plays in sync
+    if (!soundEnabledRef.current) {
+      soundEnabledRef.current = true;
+      setSoundEnabled(true);
+    }
+    ensureAudioGraph();
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+
+    // Mark beats so manual scroll listener doesn't double-trigger during choreography
+    playedBeatRef.current = { intro: true, sam: true, evidence: true, decision: true, baseline: true, outro: true };
+
+    const fromTop = progressRef.current < 0.22 || progressRef.current >= 0.9;
+    if (fromTop) {
+      if (!(await smoothScrollToProgress(0, progressRef.current > 0.05 ? 900 : 10, runId))) return;
+      if (!(await playClipAsync('intro', runId))) return;
+      if (!(await waitMs(80, runId))) return;
+      if (!(await playClipAsync('maya', runId))) return;
+      if (!(await waitMs(80, runId))) return;
+      if (!(await playClipAsync('rohan', runId))) return;
+      if (!(await waitMs(80, runId))) return;
+      if (!(await playClipAsync('kabir', runId))) return;
+    }
+
+    // Continuous flow — glide smoothly into each next scene immediately as the line finishes (no dead pauses!)
+    // Beat 2: Sam walks in
+    if (fromTop || progressRef.current < 0.34) {
+      if (!(await smoothScrollToProgress(0.285, 1950, runId))) return;
+      if (!(await playClipAsync('sam', runId))) return;
+    }
+
+    // Beat 3: Evidence Board rises from Sam's tablet
+    if (fromTop || progressRef.current < 0.50) {
+      if (!(await smoothScrollToProgress(0.425, 1800, runId))) return;
+      if (!(await playClipAsync('sam_evidence', runId))) return;
+    }
+
+    // Beat 4: Decision Gate (D-01) — smooth steady glide straight into baseline after line completes
+    if (fromTop || progressRef.current < 0.67) {
+      if (!(await smoothScrollToProgress(0.60, 1850, runId))) return;
+      if (!(await playClipAsync('sam_decision', runId))) return;
+    }
+
+    // Beat 5: Baseline v1.0 -> v2.0
+    if (fromTop || progressRef.current < 0.81) {
+      if (!(await smoothScrollToProgress(0.755, 1750, runId))) return;
+      if (!(await playClipAsync('sam_baseline', runId))) return;
+    }
+
+    // Beat 6: Celebration beat (flows smoothly right into logo reveal)
+    if (!(await smoothScrollToProgress(0.87, 1700, runId))) return;
+    if (!(await waitMs(950, runId))) return;
+
+    // Beat 7: Final ScopePilot logo reveal
+    if (!(await smoothScrollToProgress(0.985, 1800, runId))) return;
+    if (!(await playClipAsync('outro', runId))) return;
+
+    autoPlayingRef.current = false;
+    setAutoPlaying(false);
+  };
+
+  // Stop auto-scroll gracefully whenever user scrolls manually (wheel / touch)
+  useEffect(() => {
+    const onManualScroll = () => {
+      if (autoPlayingRef.current) cancelAutoPlay();
+    };
+    window.addEventListener('wheel', onManualScroll, { passive: true });
+    window.addEventListener('touchmove', onManualScroll, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onManualScroll);
+      window.removeEventListener('touchmove', onManualScroll);
+      cancelAutoPlay();
+    };
+  }, []);
+
   const toggleSound = () => {
     const next = !soundEnabled;
     soundEnabledRef.current = next;
     setSoundEnabled(next);
     if (!next) {
+      cancelAutoPlay();
       stopAllAudio();
       return;
     }
@@ -244,26 +446,16 @@ export function LandingPage() {
     if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
       audioCtxRef.current.resume().catch(() => {});
     }
-    // Immediately play the clip matching current scroll beat!
-    const p = progressRef.current;
-    playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false, outro: false };
-    if (p < 0.24) {
-      playIntroSequence();
-    } else if (p < 0.35) {
-      playedBeatRef.current.sam = true;
-      playClip('sam');
-    } else if (p < 0.51) {
-      playedBeatRef.current.evidence = true;
-      playClip('sam_evidence');
-    } else if (p < 0.68) {
-      playedBeatRef.current.decision = true;
-      playClip('sam_decision');
-    } else if (p < 0.82) {
-      playedBeatRef.current.baseline = true;
-      playClip('sam_baseline');
-    } else if (p >= 0.92) {
-      playedBeatRef.current.outro = true;
-      playClip('outro');
+    // Turning voice on starts the smooth synchronized auto-story right from current beat!
+    void startAutoStory();
+  };
+
+  const toggleAutoPlay = () => {
+    if (autoPlayingRef.current) {
+      cancelAutoPlay();
+      stopAllAudio();
+    } else {
+      void startAutoStory();
     }
   };
 
@@ -285,8 +477,8 @@ export function LandingPage() {
         return prev === next ? prev : next;
       });
 
-      // Exact scroll-beat voiceover triggers (replays automatically when scrolling back to top — no refresh needed!)
-      if (soundEnabledRef.current) {
+      // Exact scroll-beat voiceover triggers (skipped while choreographed auto-story is driving!)
+      if (soundEnabledRef.current && !autoPlayingRef.current) {
         const b = playedBeatRef.current;
         if (v < 0.14) {
           b.sam = false;
@@ -371,6 +563,7 @@ export function LandingPage() {
 
   const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
+    cancelAutoPlay();
     dragYawRef.current = 0;
     playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false, outro: false };
     stopAllAudio();
@@ -395,6 +588,19 @@ export function LandingPage() {
           <BrandLogo />
         </Link>
         <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={toggleAutoPlay}
+            aria-label={autoPlaying ? 'Pause story auto-scroll' : 'Play story with voice and auto-scroll'}
+            className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border text-xs font-semibold transition-all shadow-sm ${
+              autoPlaying
+                ? 'bg-navy text-surface border-navy'
+                : 'bg-white/80 backdrop-blur border-line text-navy hover:bg-white'
+            }`}
+          >
+            {autoPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{autoPlaying ? 'Pause' : 'Play story'}</span>
+          </button>
           <button
             type="button"
             onClick={toggleSound}

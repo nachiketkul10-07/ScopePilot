@@ -942,11 +942,13 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       guideGroupRef.current.rotation.y = THREE.MathUtils.damp(guideGroupRef.current.rotation.y, lerp(-0.9, -0.4, guideEnter), 5, dt);
     }
 
-    // Crisp short bubbles — zero overlap with later scenes
-    const b1 = smoothstep(0.0, 0.04, p) * (1 - smoothstep(0.14, 0.17, p));
-    setBubbleVis(bMayaRef.current, b1);
-    setBubbleVis(bRohanRef.current, b1);
-    setBubbleVis(bKabirRef.current, b1);
+    // Crisp short bubbles — VISIBLE IMMEDIATELY at p=0 while Maya/Rohan/Kabir speak, spotlighting active speaker!
+    const b1 = 1 - smoothstep(0.16, 0.21, p);
+    const activeSpeaker = speakingRef?.current?.speaker ?? null;
+    const isIntroGroupTalking = activeSpeaker === 'maya' || activeSpeaker === 'rohan' || activeSpeaker === 'kabir';
+    setBubbleVis(bMayaRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'maya' ? 0.48 : 1));
+    setBubbleVis(bRohanRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'rohan' ? 0.48 : 1));
+    setBubbleVis(bKabirRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'kabir' ? 0.48 : 1));
     setBubbleVis(bSamRef.current, smoothstep(samSpeaksAt, samSpeaksAt + 0.03, p) * (1 - smoothstep(0.32, 0.35, p)));
     setBubbleVis(bSam2Ref.current, smoothstep(0.35, 0.38, p) * (1 - smoothstep(0.47, 0.50, p)));
     setBubbleVis(bSam3Ref.current, smoothstep(0.53, 0.56, p) * (1 - smoothstep(0.65, 0.68, p)));
