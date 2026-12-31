@@ -1,6 +1,5 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,9 +10,50 @@ import {
 } from 'lucide-react';
 import type { DecisionsWorkspace } from '../types/api';
 
-export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
+type Anchor = { x: number; y: number };
+
+export function DependencyFlowGraph({ ws, onSelectDecision }: {
+  ws: DecisionsWorkspace;
+  onSelectDecision: (id: string) => void;
+}) {
   const [hoveredDecId, setHoveredDecId] = useState<string | null>(null);
   const [hoveredDelId, setHoveredDelId] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const decisionNodes = useRef(new Map<string, HTMLButtonElement>());
+  const deliverableNodes = useRef(new Map<string, HTMLElement>());
+  const [layout, setLayout] = useState<{
+    width: number;
+    height: number;
+    decisions: Map<string, Anchor>;
+    deliverables: Map<string, Anchor>;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const measure = () => {
+      const bounds = canvas.getBoundingClientRect();
+      const collect = (nodes: Map<string, HTMLElement>, edge: 'left' | 'right') =>
+        new Map(Array.from(nodes, ([id, element]) => {
+          const rect = element.getBoundingClientRect();
+          return [id, { x: rect[edge] - bounds.left, y: rect.top + rect.height / 2 - bounds.top }];
+        }));
+      setLayout({
+        width: bounds.width,
+        height: bounds.height,
+        decisions: collect(decisionNodes.current, 'right'),
+        deliverables: collect(deliverableNodes.current, 'left'),
+      });
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    decisionNodes.current.forEach((node) => observer.observe(node));
+    deliverableNodes.current.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [ws]);
 
   if (!ws.decisions.length || !ws.deliverables.length) return null;
 
@@ -24,17 +64,8 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
     return true;
   };
 
-  // Normalized coordinates for animated SVG connector layer
-  const svgW = 860;
-  const decCount = ws.decisions.length;
-  const delCount = ws.deliverables.length;
-  const rowH = Math.max(decCount * 108, delCount * 66, 260);
-
-  const leftY = (i: number) => ((i + 0.5) / decCount) * rowH;
-  const rightY = (i: number) => ((i + 0.5) / delCount) * rowH;
-
-  const decIndex = new Map(ws.decisions.map((d, i) => [d.id, i]));
-  const delIndex = new Map(ws.deliverables.map((d, i) => [d.id, i]));
+  const rowH = Math.max(ws.decisions.length * 108, ws.deliverables.length * 66, 260);
+  const decisions = new Map(ws.decisions.map((d) => [d.id, d]));
 
   return (
     <div className="bg-surface border border-line rounded-2xl shadow-card overflow-hidden">
@@ -45,23 +76,23 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
             <GitBranch className="w-4 h-4" />
           </span>
           <div>
-            <h2 className="text-sm font-bold text-navy leading-tight">Live Decision Dependency Flow</h2>
-            <p className="text-[11px] text-ink-muted">Hover any decision or deliverable to trace exact rule locks</p>
+            <h2 className="text-sm font-bold text-navy leading-tight">Which questions affect which work?</h2>
+            <p className="text-[11px] text-ink-muted">Click a question for its answers. Hover to see the work it affects.</p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-ink-muted">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-confirmed-bg border border-confirmed-border text-confirmed-text">
             <span className="w-3 h-0.5 bg-confirmed rounded-full inline-block" />
-            <span>Unlocked</span>
+            <span>Answer saved</span>
           </span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-missing-bg border border-missing-border text-missing-text">
             <span className="w-3 h-0 border-t-2 border-dashed border-missing inline-block" />
-            <span>Blocked</span>
+            <span>Work on hold</span>
           </span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-unclear-bg border border-unclear-border text-unclear-text">
             <span className="w-3 h-0 border-t-2 border-dotted border-unclear inline-block" />
-            <span>AI (non-blocking)</span>
+            <span>AI suggestion (doesn’t stop work)</span>
           </span>
         </div>
       </div>
@@ -71,36 +102,32 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
         <div className="relative min-w-[740px]">
           {/* Column headers */}
           <div className="grid grid-cols-12 gap-4 mb-3 text-[10px] font-mono font-bold uppercase tracking-widest text-ink-muted">
-            <div className="col-span-4 pl-1">Open &amp; Resolved Decisions</div>
-            <div className="col-span-3 text-center">Dependency Rule Layer</div>
-            <div className="col-span-5 pl-1">Deliverables &amp; Build Readiness</div>
+            <div className="col-span-4 pl-1">Questions</div>
+            <div className="col-span-3 text-center">Connections</div>
+            <div className="col-span-5 pl-1">Work items</div>
           </div>
 
-          <div className="relative grid grid-cols-12 gap-4 items-center" style={{ minHeight: `${rowH}px` }}>
+          <div ref={canvasRef} className="relative grid grid-cols-12 gap-4 items-center" style={{ minHeight: `${rowH}px` }}>
             {/* Animated SVG Curves in center column spanning smoothly edge to edge */}
             <svg
-              viewBox={`0 0 ${svgW} ${rowH}`}
-              preserveAspectRatio="none"
+              viewBox={layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
               className="pointer-events-none absolute inset-0 w-full h-full z-0"
               aria-hidden="true"
             >
               {ws.dependencies.map((dep) => {
-                const li = decIndex.get(dep.decision_id);
-                const ri = delIndex.get(dep.deliverable_id);
-                if (li === undefined || ri === undefined) return null;
-
-                const dec = ws.decisions[li];
+                const from = layout?.decisions.get(dep.decision_id);
+                const to = layout?.deliverables.get(dep.deliverable_id);
+                const dec = decisions.get(dep.decision_id);
+                if (!from || !to || !dec) return null;
                 const isResolved = dec.review_state === 'answered';
                 const isAI = dep.basis === 'ai';
                 const isBlocking = !isResolved && !isAI && dep.blocks_when_open;
                 const active = isHighlighted(dep.decision_id, dep.deliverable_id);
 
-                const x1 = 278;
-                const x2 = 508;
-                const y1 = leftY(li);
-                const y2 = rightY(ri);
-                const cx1 = x1 + 92;
-                const cx2 = x2 - 92;
+                const { x: x1, y: y1 } = from;
+                const { x: x2, y: y2 } = to;
+                const bend = (x2 - x1) * 0.4;
+                const path = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
 
                 const stroke = isResolved ? '#28734E' : isBlocking ? '#A13D47' : '#B77932';
                 const dash = isResolved ? undefined : isBlocking ? '8 6' : '3 6';
@@ -112,7 +139,7 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                   >
                     {/* Soft glow path underneath */}
                     <path
-                      d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
+                      d={path}
                       fill="none"
                       stroke={stroke}
                       strokeWidth={active ? 6 : 3}
@@ -120,7 +147,7 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                     />
                     {/* Crisp animated curve */}
                     <path
-                      d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
+                      d={path}
                       fill="none"
                       stroke={stroke}
                       strokeWidth={isResolved ? 2.6 : 2.3}
@@ -142,14 +169,21 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                 const dimmed = (hoveredDecId && hoveredDecId !== dec.id) || (hoveredDelId && !ws.dependencies.some((d) => d.decision_id === dec.id && d.deliverable_id === hoveredDelId));
 
                 return (
-                  <motion.div
+                  <button
                     key={dec.id}
-                    whileHover={{ y: -2, scale: 1.01 }}
-                    transition={{ duration: 0.16 }}
+                    type="button"
+                    ref={(node) => {
+                      if (node) decisionNodes.current.set(dec.id, node);
+                      else decisionNodes.current.delete(dec.id);
+                    }}
+                    aria-controls={`priority-decision-${dec.id}`}
+                    onClick={() => onSelectDecision(dec.id)}
                     onMouseEnter={() => setHoveredDecId(dec.id)}
                     onMouseLeave={() => setHoveredDecId(null)}
+                    onFocus={() => setHoveredDecId(dec.id)}
+                    onBlur={() => setHoveredDecId(null)}
                     style={{ opacity: dimmed ? 0.42 : 1 }}
-                    className={`rounded-2xl p-4 border shadow-card transition-all cursor-default ${
+                    className={`rounded-2xl p-4 border shadow-card text-left transition-opacity hover:shadow-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal ${
                       isAnswered
                         ? 'bg-confirmed-bg border-confirmed-border'
                         : isAI
@@ -157,7 +191,7 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                           : 'bg-surface border-teal'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wide text-teal">
                         <span className="relative flex h-2 w-2">
                           {!isAnswered && (
@@ -174,7 +208,7 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                           />
                         </span>
                         <span>
-                          {dec.code} · {isAnswered ? 'RESOLVED' : isAI ? 'AI LINK' : 'OPEN RULE'}
+                          {dec.code} · {isAnswered ? 'ANSWER SAVED' : isAI ? 'AI SUGGESTION' : 'PROJECT RULE'}
                         </span>
                       </span>
                       {isAnswered ? (
@@ -184,38 +218,33 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                       ) : (
                         <CircleSlash className="w-3.5 h-3.5 text-missing shrink-0" />
                       )}
-                    </div>
-                    <div className="text-xs sm:text-[13px] font-bold text-navy leading-snug">
+                    </span>
+                    <span className="block text-xs sm:text-[13px] font-bold text-navy leading-snug">
                       {dec.question}
-                    </div>
-                  </motion.div>
+                    </span>
+                  </button>
                 );
               })}
             </div>
 
-            {/* Center Spacer */}
-            <div className="col-span-3 relative z-10 flex items-center justify-center pointer-events-none">
-              <div className="px-3 py-1.5 rounded-full bg-surface/95 backdrop-blur border border-line shadow-soft text-[10px] font-mono font-semibold text-ink-muted">
-                {ws.valid_workflow_count} valid path{ws.valid_workflow_count === 1 ? '' : 's'}
-              </div>
-            </div>
-
             {/* Right Column: Deliverables (full untruncated names!) */}
-            <div className="col-span-5 relative z-10 flex flex-col justify-around gap-3 py-1">
+            <div className="col-span-5 col-start-8 relative z-10 flex flex-col justify-around gap-3 py-1">
               {ws.deliverables.map((del) => {
                 const isSafe = del.readiness === 'safe';
                 const isHold = del.readiness === 'on_hold';
                 const dimmed = (hoveredDelId && hoveredDelId !== del.id) || (hoveredDecId && !ws.dependencies.some((d) => d.deliverable_id === del.id && d.decision_id === hoveredDecId));
 
                 return (
-                  <motion.div
+                  <div
                     key={del.id}
-                    whileHover={{ x: -2, scale: 1.01 }}
-                    transition={{ duration: 0.16 }}
+                    ref={(node: HTMLElement | null) => {
+                      if (node) deliverableNodes.current.set(del.id, node);
+                      else deliverableNodes.current.delete(del.id);
+                    }}
                     onMouseEnter={() => setHoveredDelId(del.id)}
                     onMouseLeave={() => setHoveredDelId(null)}
                     style={{ opacity: dimmed ? 0.42 : 1 }}
-                    className={`rounded-xl px-4 py-3 border shadow-sm transition-all flex items-center justify-between gap-3 ${
+                    className={`rounded-xl px-4 py-3 border shadow-sm transition-opacity flex items-center justify-between gap-3 ${
                       isSafe
                         ? 'bg-confirmed-bg border-confirmed-border'
                         : isHold
@@ -223,18 +252,18 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                           : 'bg-unclear-bg border-unclear-border'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-[13px] font-bold text-navy leading-snug">
+                    <span className="min-w-0">
+                      <span className="block text-xs sm:text-[13px] font-bold text-navy leading-snug">
                         {del.name}
-                      </div>
+                      </span>
                       {del.blocked_reason && (
-                        <div className="text-[10px] text-ink-muted mt-0.5 line-clamp-1">
+                        <span className="text-[10px] text-ink-muted mt-0.5 line-clamp-1">
                           {del.blocking_decisions.length > 0
-                            ? `Linked to ${del.blocking_decisions.join(', ')}`
+                            ? `Waiting for ${del.blocking_decisions.join(', ')}`
                             : del.blocked_reason}
-                        </div>
+                        </span>
                       )}
-                    </div>
+                    </span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 ${
                         isSafe
@@ -251,9 +280,9 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
                       ) : (
                         <AlertTriangle className="w-3 h-3" />
                       )}
-                      <span>{isSafe ? 'SAFE' : isHold ? 'ON HOLD' : 'CONDITIONAL'}</span>
+                      <span>{isSafe ? 'READY FOR NOW' : isHold ? 'ON HOLD' : 'REVIEW FIRST'}</span>
                     </span>
-                  </motion.div>
+                  </div>
                 );
               })}
             </div>
@@ -266,7 +295,7 @@ export function DependencyFlowGraph({ ws }: { ws: DecisionsWorkspace }) {
         {ws.decisions.map((dec) => (
           <div key={`trig-${dec.id}`} className="flex items-center gap-1.5">
             <span className="font-mono font-bold text-navy">{dec.code}</span>
-            <span className="text-ink-muted">triggers:</span>
+            <span className="text-ink-muted">source</span>
             {dec.trigger_finding_codes.length > 0 ? (
               dec.trigger_finding_codes.map((code) => (
                 <Link

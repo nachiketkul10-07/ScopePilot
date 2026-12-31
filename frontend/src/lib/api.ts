@@ -68,9 +68,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!resp.ok) {
-    const code = typeof body?.code === 'string' ? body.code : 'api_error';
-    const message = typeof body?.message === 'string' ? body.message : `Request failed (${resp.status})`;
-    const details = (body?.details as Record<string, unknown>) || {};
+    const problem = (body?.error as Record<string, unknown> | undefined) ?? body;
+    const code = typeof problem?.code === 'string' ? problem.code : 'api_error';
+    const message = typeof problem?.message === 'string' ? problem.message : `Request failed (${resp.status})`;
+    const details = (problem?.details as Record<string, unknown>) || {};
     throw new ApiError(resp.status, code, message, details);
   }
 
@@ -78,6 +79,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
   login: (payload: { email: string; password: string }) =>
     request<TokenResponse>('/auth/login', {
       method: 'POST',

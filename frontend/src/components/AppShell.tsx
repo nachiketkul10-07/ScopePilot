@@ -19,7 +19,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { setStoredToken } from '../lib/api';
+import { api, setStoredToken } from '../lib/api';
 import { BrandLogo } from './BrandLogo';
 import { GuidedDemoPanel } from './GuidedDemoPanel';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -58,6 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     demoPanelOpen,
     setDemoPanelOpen,
     toasts,
+    pushToast,
     dismissToast,
   } = useWorkspace();
   const location = useLocation();
@@ -92,7 +93,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     localStorage.setItem(readKey, JSON.stringify(ids));
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.logout();
+    } catch (error) {
+      pushToast('error', error instanceof Error ? error.message : 'Unable to sign out.');
+      return;
+    }
     setStoredToken(null);
     localStorage.removeItem('scopepilot_user');
     localStorage.removeItem('scopepilot_active_request');

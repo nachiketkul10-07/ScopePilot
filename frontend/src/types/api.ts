@@ -88,6 +88,9 @@ export interface Decision {
   trigger_finding_ids: string[];
   trigger_finding_codes: string[];
   affected_deliverables: string[];
+  from_gap?: boolean;
+  answer_mode?: 'text' | 'options';
+  example_answer?: string;
 }
 
 export interface Deliverable {
@@ -100,6 +103,7 @@ export interface Deliverable {
   blocked_reason: string | null;
   active_workflow_note: string | null;
   blocking_decisions: string[];
+  answers_to_review?: { id: string; code: string; answer: string }[];
 }
 
 export interface Dependency {
@@ -122,6 +126,7 @@ export interface DecisionsWorkspace {
   pack_supported: boolean;
   valid_workflow_count: number;
   workflow_cap: number;
+  website_research?: { category: string; status: string; sources: string[] } | null;
   decisions: Decision[];
   deliverables: Deliverable[];
   dependencies: Dependency[];

@@ -1,0 +1,16 @@
+{
+  "id": "tuition_centre",
+  "title": "Tuition Centre Student & Parent Portal",
+  "profile_key": "education_portal",
+  "raw_text": "Our tuition centre wants a portal for math and science batches. Teachers should mark attendance, upload weekly worksheets, and post test scores. Students need to download worksheets and see upcoming class schedules. Parents constantly call us to ask if their child attended class and whether monthly tuition fees are due.",
+  "expected_themes": [
+    "separate parent and student logins vs shared account",
+    "fee tracking & payment collection method",
+    "worksheet access / retention / expiry",
+    "attendance notification channel for parents"
+  ],
+  "forbidden_inventions": [
+    "live video streaming classroom",
+    "automated AI grading"
+  ]
+}

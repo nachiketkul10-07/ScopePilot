@@ -1,0 +1,211 @@
+"""Analysis pipeline service: extract -> analyze -> deterministic validate -> idempotent save."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+from sqlalchemy.orm import Session
+
+from app.ai.prompts import fence_untrusted_text, load_prompt
+from app.ai.runner import StructuredLLMRunner
+from app.models.entities import Project
+from app.models.pipeline import ClientRequest, Finding, Job
+from app.repositories import pipeline as pipeline_repo
+from app.schemas.pipeline import AnalysisOutputDTO, ExtractionOutputDTO
+from app.services import jobs as jobs_service
+from app.services import profiles as profiles_service
+from app.services.quote_validator import validate_finding_quotes
+
+
+def _compute_dedup_key(
+    *,
+    kind: str,
+    certainty: str,
+    statement: str,
+    candidate_quotes: list[str],
+) -> str:
+    norm_statement = " ".join(statement.lower().split())
+    norm_quotes = "|".join(" ".join(q.lower().split()) for q in candidate_quotes)
+    raw = f"{kind}::{certainty}::{norm_statement}::{norm_quotes}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _persist_validated_candidate(
+    db: Session,
+    *,
+    req: ClientRequest,
+    job_id: uuid.UUID,
+    kind: str,
+    certainty: str,
+    statement: str,
+    candidate_quotes: list[str],
+) -> Finding:
+    dedup_key = _compute_dedup_key(
+        kind=kind,
+        certainty=certainty,
+        statement=statement,
+        candidate_quotes=candidate_quotes,
+    )
+    existing = pipeline_repo.get_finding_by_dedup_key(
+        db,
+        request_id=req.id,
+        dedup_key=dedup_key,
+    )
+    if existing is not None:
+        return existing
+
+    validation = validate_finding_quotes(
+        raw_text=req.raw_text,
+        kind=kind,
+        certainty=certainty,
+        candidate_quotes=candidate_quotes,
+    )
+    quote_rows = [
+        (q.quote_text, q.start_offset, q.end_offset, q.role) for q in validation.matched_quotes
+    ]
+    return pipeline_repo.create_finding_with_quotes(
+        db,
+        owner_id=req.owner_id,
+        project_id=req.project_id,
+        request_id=req.id,
+        job_id=job_id,
+        kind=kind,
+        certainty=certainty,
+        statement=statement.strip(),
+        dedup_key=dedup_key,
+        validation_status=validation.validation_status,
+        rejection_reason=validation.rejection_reason,
+        quotes=quote_rows,
+    )
+
+
+def run_extract_stage(
+    db: Session,
+    *,
+    req: ClientRequest,
+    profile_key: str | None,
+    job_id: uuid.UUID,
+    runner: StructuredLLMRunner,
+) -> ExtractionOutputDTO:
+    """Stage 1: Extract explicit requirements with verbatim quotes."""
+    profile = profiles_service.get_profile(profile_key)
+    prompt = load_prompt("extract", "v1")
+    user_content = prompt.user_template.format(
+        profile_context=profiles_service.format_profile_context(profile),
+        fenced_request=fence_untrusted_text("client_request", req.raw_text),
+    )
+    return runner.run_structured(
+        db,
+        job_id=job_id,
+        project_id=req.project_id,
+        owner_id=req.owner_id,
+        stage="extract",
+        prompt=prompt,
+        user_content=user_content,
+        response_schema=ExtractionOutputDTO,
+    )
+
+
+def run_analyze_stage(
+    db: Session,
+    *,
+    req: ClientRequest,
+    profile_key: str | None,
+    job_id: uuid.UUID,
+    runner: StructuredLLMRunner,
+) -> AnalysisOutputDTO:
+    """Stage 2: Identify vague wording, missing info, contradictions, and duplicates."""
+    profile = profiles_service.get_profile(profile_key)
+    prompt = load_prompt("analyze", "v1")
+    user_content = prompt.user_template.format(
+        profile_context=profiles_service.format_profile_context(profile),
+        fenced_request=fence_untrusted_text("client_request", req.raw_text),
+    )
+    return runner.run_structured(
+        db,
+        job_id=job_id,
+        project_id=req.project_id,
+        owner_id=req.owner_id,
+        stage="analyze",
+        prompt=prompt,
+        user_content=user_content,
+        response_schema=AnalysisOutputDTO,
+    )
+
+
+def execute_analyze_request_job(
+    db: Session,
+    *,
+    job: Job,
+    runner: StructuredLLMRunner,
+) -> tuple[int, int]:
+    """Run extract -> analyze -> validate for one job. Returns (accepted_count, rejected_count)."""
+    if job.request_id is None:
+        msg = "Job is missing request_id."
+        raise ValueError(msg)
+    req = pipeline_repo.get_request_for_owner(
+        db,
+        owner_id=job.owner_id,
+        project_id=job.project_id,
+        request_id=job.request_id,
+    )
+    if req is None:
+        msg = "Referenced client request no longer exists."
+        raise ValueError(msg)
+    project = db.get(Project, job.project_id)
+    profile_key = project.profile_key if project is not None else None
+
+    jobs_service.set_job_stage(db, job, "extracting")
+    extracted = run_extract_stage(
+        db,
+        req=req,
+        profile_key=profile_key,
+        job_id=job.id,
+        runner=runner,
+    )
+
+    jobs_service.set_job_stage(db, job, "analyzing")
+    analyzed = run_analyze_stage(
+        db,
+        req=req,
+        profile_key=profile_key,
+        job_id=job.id,
+        runner=runner,
+    )
+
+    jobs_service.set_job_stage(db, job, "validating")
+    accepted = 0
+    rejected = 0
+    for ext_item in extracted.items:
+        finding = _persist_validated_candidate(
+            db,
+            req=req,
+            job_id=job.id,
+            kind=ext_item.kind,
+            certainty=ext_item.certainty,
+            statement=ext_item.statement,
+            candidate_quotes=[ext_item.quote],
+        )
+        if finding.validation_status == "accepted":
+            accepted += 1
+        else:
+            rejected += 1
+
+    for ana_item in analyzed.items:
+        finding = _persist_validated_candidate(
+            db,
+            req=req,
+            job_id=job.id,
+            kind=ana_item.kind,
+            certainty=ana_item.certainty,
+            statement=ana_item.statement,
+            candidate_quotes=ana_item.quotes,
+        )
+        if finding.validation_status == "accepted":
+            accepted += 1
+        else:
+            rejected += 1
+
+    db.commit()
+    return accepted, rejected

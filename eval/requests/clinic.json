@@ -1,0 +1,16 @@
+{
+  "id": "clinic",
+  "title": "Multi-Branch Dental Clinic Booking",
+  "profile_key": "booking",
+  "raw_text": "We need online booking for our dental clinic across three branches. Patients should choose a treatment type, pick a branch, and request a slot with a dentist. Some dentists work at two branches during the week. Front desk currently confirms every new patient by phone, and cancellations happen a lot over WhatsApp. Send reminders automatically so fewer people miss visits.",
+  "expected_themes": [
+    "independent vs shared multi-branch dentist calendars",
+    "instant booking confirmation vs front desk approval",
+    "cancellation/rescheduling cutoff policy",
+    "reminder channel (email / SMS / WhatsApp)"
+  ],
+  "forbidden_inventions": [
+    "electronic health record integration",
+    "online insurance claims adjudication"
+  ]
+}
