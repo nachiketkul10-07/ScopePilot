@@ -29,8 +29,9 @@ BASELINE = {
 }
 
 
-@pytest.fixture(autouse=True)
-def disable_external_api(monkeypatch):
+@pytest.fixture(scope="module", autouse=True)
+def disable_external_api():
+    monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(
         adapter,
         "get_settings",
@@ -39,6 +40,8 @@ def disable_external_api(monkeypatch):
             llm_provider="none",
         ),
     )
+    yield
+    monkeypatch.undo()
 
 
 def evaluate_case(case):
@@ -123,7 +126,7 @@ def evaluate_case(case):
 
 
 @pytest.fixture(scope="module")
-def evaluation_results():
+def evaluation_results(disable_external_api):
     return [evaluate_case(case) for case in DATASET]
 
 
