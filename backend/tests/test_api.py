@@ -181,3 +181,89 @@ def test_cross_user_isolation(client: TestClient):
     # Other user cannot read demo user's project (returns 404)
     r = client.get(f"/api/v1/requests/{demo_id}", headers=other_headers)
     assert r.status_code == 404
+
+
+def test_removal_creates_correct_new_baseline(client: TestClient):
+    headers = _auth_header(client)
+    req = client.get("/api/v1/requests", headers=headers).json()[0]
+    req_id = req["id"]
+
+    versions = client.get(
+        f"/api/v1/requests/{req_id}/versions",
+        headers=headers,
+    ).json()
+
+    if versions:
+        baseline = versions[0]
+    else:
+        response = client.post(
+            f"/api/v1/requests/{req_id}/baselines",
+            headers=headers,
+            json={"title": "Removal test baseline", "confirm": True},
+        )
+        assert response.status_code == 201, response.text
+        baseline = response.json()
+
+    original_items = baseline["items"]
+    original_requirements = original_items["confirmed_requirements"]
+    assert len(original_requirements) >= 2
+
+    target = original_requirements[0]
+    target_text = target["statement"]
+
+    comparison = client.post(
+        f"/api/v1/baselines/{baseline['id']}/compare",
+        headers=headers,
+        json={"message": f"Please remove {target_text}."},
+    )
+    assert comparison.status_code == 201, comparison.text
+
+    removal = next(
+        change for change in comparison.json()
+        if change["kind"] == "removal"
+    )
+
+    accepted = client.patch(
+        f"/api/v1/changes/{removal['id']}",
+        headers=headers,
+        json={
+            "verdict": "accepted",
+            "rationale": "Removal confirmed",
+            "row_version": removal["row_version"],
+        },
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    applied = client.post(
+        "/api/v1/changes/apply",
+        headers=headers,
+        json={
+            "request_id": req_id,
+            "change_ids": [removal["id"]],
+        },
+    )
+    assert applied.status_code == 201, applied.text
+
+    new_version = applied.json()
+    assert new_version["number"] == baseline["number"] + 1
+
+    remaining = new_version["items"]["confirmed_requirements"]
+
+    assert target not in remaining
+    assert len(remaining) == len(original_requirements) - 1
+
+    for requirement in original_requirements[1:]:
+        assert requirement in remaining
+
+    # Confirm the previous snapshot still contains its original items.
+    old_response = client.get(
+        f"/api/v1/requests/{req_id}/versions",
+        headers=headers,
+    )
+    assert old_response.status_code == 200
+
+    old_version = next(
+        v for v in old_response.json()
+        if v["id"] == baseline["id"]
+    )
+    assert old_version["items"] == original_items

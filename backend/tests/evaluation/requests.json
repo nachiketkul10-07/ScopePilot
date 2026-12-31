@@ -1,0 +1,152 @@
+[
+  {
+    "id": "E01",
+    "category": "clear_requirement",
+    "request": "The website must allow users to create an account.",
+    "expected": ["confirmed"]
+  },
+  {
+    "id": "E02",
+    "category": "clear_requirement",
+    "request": "Users must be able to reset their password through email.",
+    "expected": ["confirmed"]
+  },
+  {
+    "id": "E03",
+    "category": "clear_requirement",
+    "request": "The application should generate monthly sales reports.",
+    "expected": ["confirmed"]
+  },
+  {
+    "id": "E04",
+    "category": "clear_requirement",
+    "request": "Customers must receive an email after placing an order.",
+    "expected": ["confirmed"]
+  },
+  {
+    "id": "E05",
+    "category": "clear_requirement",
+    "request": "Administrators must be able to delete inactive accounts.",
+    "expected": ["confirmed"]
+  },
+  {
+    "id": "E06",
+    "category": "ambiguous_requirement",
+    "request": "The website should load quickly.",
+    "expected": ["ambiguous"]
+  },
+  {
+    "id": "E07",
+    "category": "ambiguous_requirement",
+    "request": "The application must be easy to use.",
+    "expected": ["ambiguous"]
+  },
+  {
+    "id": "E08",
+    "category": "ambiguous_requirement",
+    "request": "The dashboard should look professional.",
+    "expected": ["ambiguous"]
+  },
+  {
+    "id": "E09",
+    "category": "ambiguous_requirement",
+    "request": "The system should handle many users simultaneously.",
+    "expected": ["ambiguous"]
+  },
+  {
+    "id": "E10",
+    "category": "ambiguous_requirement",
+    "request": "The platform must be highly secure.",
+    "expected": ["ambiguous"]
+  },
+  {
+    "id": "E11",
+    "category": "missing_information",
+    "request": "Integrate a payment gateway.",
+    "expected": ["missing"]
+  },
+  {
+    "id": "E12",
+    "category": "missing_information",
+    "request": "The application should support multiple languages.",
+    "expected": ["missing"]
+  },
+  {
+    "id": "E13",
+    "category": "missing_information",
+    "request": "Send notifications to customers.",
+    "expected": ["missing"]
+  },
+  {
+    "id": "E14",
+    "category": "missing_information",
+    "request": "Allow users to upload documents.",
+    "expected": ["missing"]
+  },
+  {
+    "id": "E15",
+    "category": "missing_information",
+    "request": "The system should generate invoices.",
+    "expected": ["missing"]
+  },
+  {
+    "id": "E16",
+    "category": "contradiction",
+    "request": "Users must log in to access the dashboard. Users must access the dashboard without logging in.",
+    "expected": ["contradiction"]
+  },
+  {
+    "id": "E17",
+    "category": "contradiction",
+    "request": "The application must support guest checkout. Only registered users can complete checkout.",
+    "expected": ["contradiction"]
+  },
+  {
+    "id": "E18",
+    "category": "contradiction",
+    "request": "Customer data must be stored permanently. All customer data must be deleted after 30 days.",
+    "expected": ["contradiction"]
+  },
+  {
+    "id": "E19",
+    "category": "contradiction",
+    "request": "The application must work offline. Every operation requires an active internet connection.",
+    "expected": ["contradiction"]
+  },
+  {
+    "id": "E20",
+    "category": "contradiction",
+    "request": "Only administrators can export reports. Regular users must also be able to export reports.",
+    "expected": ["contradiction"]
+  },
+  {
+    "id": "E21",
+    "category": "scope_addition",
+    "request": "Add online payment support.",
+    "expected": ["addition"]
+  },
+  {
+    "id": "E22",
+    "category": "scope_addition",
+    "request": "Include a product recommendation feature.",
+    "expected": ["addition"]
+  },
+  {
+    "id": "E23",
+    "category": "scope_removal",
+    "request": "Remove the product catalogue feature.",
+    "expected": ["removal"]
+  },
+  {
+    "id": "E24",
+    "category": "scope_removal",
+    "request": "Exclude home delivery from the project scope.",
+    "expected": ["removal"]
+  },
+  {
+    "id": "E25",
+    "category": "mixed_request",
+    "request": "Users must be able to place orders. The platform should be fast. Integrate a payment gateway.",
+    "expected": ["confirmed", "ambiguous", "missing"]
+  }
+]

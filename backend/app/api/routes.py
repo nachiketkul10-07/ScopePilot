@@ -1,3 +1,4 @@
+from app.rules.change_application import find_removal_match
 from datetime import datetime, timezone
 from typing import List
 
@@ -923,9 +924,26 @@ def apply_accepted_changes(
             confirmed_list.append(entry)
             functional_list.append(entry)
         elif ch.kind == "removal":
-            target_words = ch.title.replace("Remove:", "").strip().lower()
-            confirmed_list = [x for x in confirmed_list if target_words not in str(x.get("statement", "")).lower()]
-            functional_list = [x for x in functional_list if target_words not in str(x.get("statement", "")).lower()]
+            target = ch.before_text or ""
+            prefix = "Included in baseline: "
+            if target.startswith(prefix):
+                target = target[len(prefix):]
+            else:
+                target = ch.title.removeprefix("Remove:").strip()
+
+            try:
+                matched = find_removal_match(confirmed_list, target)
+            except ValueError as exc:
+                _err("invalid_removal", str(exc), status.HTTP_409_CONFLICT)
+
+            matched_id = matched.get("id")
+            confirmed_list = [x for x in confirmed_list if x is not matched]
+            functional_list = [
+                x for x in functional_list
+                if x is not matched
+                and (not matched_id or x.get("id") != matched_id)
+                and x != matched
+            ]
         ch.applied_in_version = next_num
 
     new_items["confirmed_requirements"] = confirmed_list
