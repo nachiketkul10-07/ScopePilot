@@ -11,8 +11,6 @@ import { useEffect, useRef } from 'react';
 export function CustomCursor() {
   const arrowRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const dragPillRef = useRef<HTMLDivElement>(null);
-  const dragTextRef = useRef<HTMLSpanElement>(null);
   const rippleHostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -35,26 +33,18 @@ export function CustomCursor() {
     let lastSparkX = -100;
     let lastSparkY = -100;
     let sparkCount = 0;
-    let mode: 'default' | 'interactive' | 'drag' | 'input' = 'default';
+    let mode: 'default' | 'interactive' | 'input' = 'default';
 
     const applyVisuals = () => {
       const arrow = arrowRef.current;
       const box = boxRef.current;
-      const dragPill = dragPillRef.current;
-      const dragText = dragTextRef.current;
-      if (!arrow || !box || !dragPill || !dragText) return;
+      if (!arrow || !box) return;
 
       const show = visible && mode !== 'input';
-      arrow.style.opacity = show && mode !== 'drag' ? '1' : '0';
-      box.style.opacity = show && mode !== 'drag' ? '1' : '0';
-      dragPill.style.opacity = show && mode === 'drag' ? '1' : '0';
+      arrow.style.opacity = show ? '1' : '0';
+      box.style.opacity = show ? '1' : '0';
 
-      if (mode === 'drag') {
-        dragText.textContent = pressed ? '↻ DRAGGING' : 'DRAG ↻';
-        dragPill.style.backgroundColor = pressed ? '#642B38' : 'rgba(252, 250, 247, 0.94)';
-        dragPill.style.color = pressed ? '#FCFAF7' : '#642B38';
-        dragPill.style.borderColor = '#642B38';
-      } else if (mode === 'interactive') {
+      if (mode === 'interactive') {
         box.style.width = pressed ? '28px' : '36px';
         box.style.height = pressed ? '28px' : '36px';
         box.style.marginLeft = pressed ? '-14px' : '-18px';
@@ -113,10 +103,6 @@ export function CustomCursor() {
       }
       if (target.closest('a, button, [role="button"], label[for]')) {
         mode = 'interactive';
-        return;
-      }
-      if (target.closest('.cursor-grab, .cursor-grabbing')) {
-        mode = 'drag';
         return;
       }
       mode = 'default';
@@ -230,9 +216,6 @@ export function CustomCursor() {
       if (boxRef.current) {
         boxRef.current.style.transform = `translate3d(${bx}px, ${by}px, 0) rotate(${spinAngle}deg)`;
       }
-      if (dragPillRef.current) {
-        dragPillRef.current.style.transform = `translate3d(${bx}px, ${by}px, 0)`;
-      }
 
       rafId = window.requestAnimationFrame(tick);
     };
@@ -303,22 +286,6 @@ export function CustomCursor() {
             fillOpacity="0.48"
           />
         </svg>
-      </div>
-
-      {/* Drag Pill over 3D Studio Canvas */}
-      <div
-        ref={dragPillRef}
-        className="fixed top-0 left-0 -ml-10 -mt-4 h-8 px-3 rounded-full border-[1.5px] flex items-center justify-center opacity-0 shadow-card"
-        style={{
-          borderColor: '#642B38',
-          backgroundColor: 'rgba(252, 250, 247, 0.94)',
-          transition: 'opacity 150ms ease, background-color 150ms ease, color 150ms ease',
-          willChange: 'transform',
-        }}
-      >
-        <span ref={dragTextRef} className="font-mono text-[10px] font-bold tracking-[0.12em] whitespace-nowrap select-none">
-          DRAG ↻
-        </span>
       </div>
     </div>
   );
