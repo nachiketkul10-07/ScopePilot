@@ -1,8 +1,31 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'framer-motion';
-import { ArrowRight, ChevronDown, RotateCw } from 'lucide-react';
+import { ArrowRight, ChevronDown, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import type { SpeakerId, SpeakingState } from '../components/landing/ScopePilot3DStage';
+
+type ClipKey = 'maya' | 'rohan' | 'kabir' | 'sam' | 'sam_evidence' | 'sam_decision' | 'sam_baseline';
+
+const CLIP_SPEAKER: Record<ClipKey, SpeakerId> = {
+  maya: 'maya',
+  rohan: 'rohan',
+  kabir: 'kabir',
+  sam: 'sam',
+  sam_evidence: 'sam',
+  sam_decision: 'sam',
+  sam_baseline: 'sam',
+};
+
+const CLIP_URLS: Record<ClipKey, string> = {
+  maya: '/audio/maya_simple.mp3',
+  rohan: '/audio/rohan_payment.mp3',
+  kabir: '/audio/kabir_date.mp3',
+  sam: '/audio/sam_relax.mp3',
+  sam_evidence: '/audio/sam_evidence.mp3',
+  sam_decision: '/audio/sam_decision.mp3',
+  sam_baseline: '/audio/sam_baseline.mp3',
+};
 
 const ScopePilot3DStage = lazy(() =>
   import('../components/landing/ScopePilot3DStage').then((m) => ({ default: m.ScopePilot3DStage })),
@@ -27,6 +50,218 @@ export function LandingPage() {
   const [showIncomingMsg, setShowIncomingMsg] = useState(true);
   const [decisionResolved, setDecisionResolved] = useState(false);
   const [decisionOption, setDecisionOption] = useState<'on_submit' | 'after_approval'>('on_submit');
+  const [soundEnabled, setSoundEnabled] = useState(false);
+
+  const soundEnabledRef = useRef(false);
+  const audioRef = useRef<Record<ClipKey, HTMLAudioElement> | null>(null);
+  const activeClipRef = useRef<HTMLAudioElement | null>(null);
+  const introTimerRef = useRef<number | null>(null);
+  const playedBeatRef = useRef<{ intro: boolean; sam: boolean; evidence: boolean; decision: boolean; baseline: boolean }>({
+    intro: false,
+    sam: false,
+    evidence: false,
+    decision: false,
+    baseline: false,
+  });
+
+  // Real-time lip-sync state (mutated inside rAF, zero React re-renders!)
+  const speakingRef = useRef<SpeakingState>({ speaker: null, level: 0 });
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const lipRafRef = useRef<number | null>(null);
+  const audioSourcesWiredRef = useRef(false);
+
+  const stopLipMeter = () => {
+    if (lipRafRef.current !== null) {
+      window.cancelAnimationFrame(lipRafRef.current);
+      lipRafRef.current = null;
+    }
+    speakingRef.current.speaker = null;
+    speakingRef.current.level = 0;
+  };
+
+  const ensureAudioGraph = () => {
+    if (audioSourcesWiredRef.current || !audioRef.current) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
+      analyser.connect(ctx.destination);
+      Object.values(audioRef.current).forEach((el) => {
+        const src = ctx.createMediaElementSource(el);
+        src.connect(analyser);
+      });
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+      audioSourcesWiredRef.current = true;
+    } catch {
+      // Fallback safely if Web Audio is unavailable
+    }
+  };
+
+  const startLipMeter = (speaker: SpeakerId) => {
+    stopLipMeter();
+    speakingRef.current.speaker = speaker;
+    const analyser = analyserRef.current;
+    const data = analyser ? new Uint8Array(analyser.fftSize) : null;
+    const tick = () => {
+      if (!activeClipRef.current || activeClipRef.current.paused) {
+        stopLipMeter();
+        return;
+      }
+      if (analyser && data) {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        // Scale conversational speech RMS (0..0.3) cleanly into 0..1
+        speakingRef.current.level = Math.min(1, Math.max(0, (rms - 0.015) * 4.5));
+      } else {
+        // Gentle fallback syllable pulse if Web Audio API is blocked
+        speakingRef.current.level = 0.4 + Math.sin(performance.now() * 0.022) * 0.35;
+      }
+      lipRafRef.current = window.requestAnimationFrame(tick);
+    };
+    lipRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const stopAllAudio = () => {
+    if (introTimerRef.current !== null) {
+      window.clearTimeout(introTimerRef.current);
+      introTimerRef.current = null;
+    }
+    if (activeClipRef.current) {
+      activeClipRef.current.pause();
+      activeClipRef.current.currentTime = 0;
+      activeClipRef.current.onended = null;
+      activeClipRef.current = null;
+    }
+    const map = audioRef.current;
+    if (map) {
+      Object.values(map).forEach((el) => {
+        el.pause();
+        el.currentTime = 0;
+        el.onended = null;
+      });
+    }
+    stopLipMeter();
+  };
+
+  const playClip = (key: ClipKey, onDone?: () => void) => {
+    if (!soundEnabledRef.current || !audioRef.current) return;
+    const el = audioRef.current[key];
+    if (!el) return;
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    if (activeClipRef.current && activeClipRef.current !== el) {
+      activeClipRef.current.pause();
+      activeClipRef.current.currentTime = 0;
+      activeClipRef.current.onended = null;
+    }
+    activeClipRef.current = el;
+    el.currentTime = 0;
+    const speaker = CLIP_SPEAKER[key];
+    el.onended = () => {
+      if (activeClipRef.current === el) {
+        activeClipRef.current = null;
+        stopLipMeter();
+      }
+      if (onDone && soundEnabledRef.current) onDone();
+    };
+    el.play()
+      .then(() => {
+        if (activeClipRef.current === el) startLipMeter(speaker);
+      })
+      .catch(() => {
+        stopLipMeter();
+      });
+  };
+
+  const playIntroSequence = () => {
+    if (playedBeatRef.current.intro || !soundEnabledRef.current) return;
+    playedBeatRef.current.intro = true;
+    playClip('maya', () => {
+      introTimerRef.current = window.setTimeout(() => {
+        if (progressRef.current >= 0.24 || !soundEnabledRef.current) return;
+        playClip('rohan', () => {
+          introTimerRef.current = window.setTimeout(() => {
+            if (progressRef.current >= 0.24 || !soundEnabledRef.current) return;
+            playClip('kabir');
+          }, 180);
+        });
+      }, 180);
+    });
+  };
+
+  // Preload all 7 voiceover clips once on mount & clean up on unmount
+  useEffect(() => {
+    const map = {} as Record<ClipKey, HTMLAudioElement>;
+    (Object.keys(CLIP_URLS) as ClipKey[]).forEach((key) => {
+      const a = new Audio(CLIP_URLS[key]);
+      a.preload = 'auto';
+      a.volume = 0.92;
+      map[key] = a;
+    });
+    audioRef.current = map;
+    return () => {
+      stopAllAudio();
+      audioRef.current = null;
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+        analyserRef.current = null;
+        audioSourcesWiredRef.current = false;
+      }
+    };
+  }, []);
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    soundEnabledRef.current = next;
+    setSoundEnabled(next);
+    if (!next) {
+      stopAllAudio();
+      return;
+    }
+    ensureAudioGraph();
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    // Immediately play the clip matching current scroll beat!
+    const p = progressRef.current;
+    playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false };
+    if (p < 0.24) {
+      playIntroSequence();
+    } else if (p < 0.35) {
+      playedBeatRef.current.sam = true;
+      playClip('sam');
+    } else if (p < 0.51) {
+      playedBeatRef.current.evidence = true;
+      playClip('sam_evidence');
+    } else if (p < 0.68) {
+      playedBeatRef.current.decision = true;
+      playClip('sam_decision');
+    } else if (p < 0.82) {
+      playedBeatRef.current.baseline = true;
+      playClip('sam_baseline');
+    }
+  };
+
+  // Always start fresh on page reload (never keep previous selection locked)
+  useEffect(() => {
+    setDecisionResolved(false);
+    setDecisionOption('on_submit');
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    window.scrollTo(0, 0);
+  }, []);
 
   useEffect(() => {
     return scrollYProgress.on('change', (v) => {
@@ -35,6 +270,40 @@ export function LandingPage() {
         const next = v < 0.16;
         return prev === next ? prev : next;
       });
+
+      // Exact scroll-beat voiceover triggers (never overlapping, synced to bubbles & lips!)
+      if (soundEnabledRef.current) {
+        const b = playedBeatRef.current;
+        if (v < 0.14) {
+          b.sam = false;
+          b.evidence = false;
+          b.decision = false;
+          b.baseline = false;
+          if (!b.intro) playIntroSequence();
+        } else if (v >= 0.24 && v < 0.34 && !b.sam) {
+          if (introTimerRef.current !== null) {
+            window.clearTimeout(introTimerRef.current);
+            introTimerRef.current = null;
+          }
+          b.sam = true;
+          b.evidence = false;
+          playClip('sam');
+        } else if (v >= 0.35 && v < 0.50 && !b.evidence) {
+          b.evidence = true;
+          b.decision = false;
+          playClip('sam_evidence');
+        } else if (v >= 0.53 && v < 0.67 && !b.decision) {
+          b.decision = true;
+          b.baseline = false;
+          playClip('sam_decision');
+        } else if (v >= 0.70 && v < 0.81 && !b.baseline) {
+          b.baseline = true;
+          playClip('sam_baseline');
+        } else if (v >= 0.83 && activeClipRef.current) {
+          stopAllAudio();
+        }
+      }
+
       if (v >= 0.93) {
         setPhase((prev) => (prev === 'reveal' ? prev : 'reveal'));
       } else if (v >= 0.53 && v <= 0.67) {
@@ -82,6 +351,19 @@ export function LandingPage() {
           <BrandLogo />
         </Link>
         <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? 'Mute voiceovers' : 'Enable voiceovers'}
+            className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border text-xs font-semibold transition-all shadow-sm ${
+              soundEnabled
+                ? 'bg-teal text-surface border-teal'
+                : 'bg-white/80 backdrop-blur border-line text-navy hover:bg-white'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{soundEnabled ? 'Voice on' : 'Voice off'}</span>
+          </button>
           <Link
             to="/app/overview"
             className="hidden sm:inline-flex items-center h-9 px-3.5 rounded-full bg-white/80 backdrop-blur border border-line text-navy text-xs font-semibold hover:bg-white transition-colors shadow-sm"
@@ -128,18 +410,22 @@ export function LandingPage() {
                 dragYawRef={dragYawRef}
                 decisionResolved={decisionResolved}
                 decisionOption={decisionOption}
+                speakingRef={speakingRef}
               />
             </Suspense>
           </div>
 
           {/* Solid crisp incoming client message card dead-centered right on the front edge of the table */}
-          <div className="absolute inset-x-0 top-[63vh] flex justify-center z-30 px-4 pointer-events-none">
+          <div className="absolute inset-x-0 top-[61vh] flex justify-center z-30 px-4 pointer-events-none">
             <motion.div
               initial={false}
               animate={{ opacity: showIncomingMsg ? 1 : 0, y: showIncomingMsg ? 0 : 12 }}
               transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
               className="w-full max-w-lg"
             >
+              <p className="text-center text-[11px] sm:text-xs font-medium text-ink-muted mb-2 tracking-wide">
+                A client just sent a vague website brief — the team isn’t sure what to build first.
+              </p>
               <div className="bg-surface border border-teal-border rounded-2xl px-4 py-2.5 shadow-elevated">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-unclear-text">

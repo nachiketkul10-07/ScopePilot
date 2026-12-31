@@ -2,6 +2,13 @@ import { Component, type MutableRefObject, type ReactNode, useEffect, useMemo, u
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
+export type SpeakerId = 'maya' | 'rohan' | 'kabir' | 'sam';
+
+export interface SpeakingState {
+  speaker: SpeakerId | null;
+  level: number;
+}
+
 export interface Scope3DProps {
   /** Mutable scroll progress ref (0 -> 1) so scrolling triggers ZERO React re-renders! */
   progressRef: MutableRefObject<number>;
@@ -10,9 +17,11 @@ export interface Scope3DProps {
   /** Interactive Decision D-01 state */
   decisionResolved: boolean;
   decisionOption: 'on_submit' | 'after_approval';
+  /** Mutable real-time voiceover amplitude ref for smooth lip-sync */
+  speakingRef?: MutableRefObject<SpeakingState>;
 }
 
-type CharacterMood = 'confused' | 'listening' | 'confident' | 'celebrating';
+type CharacterMood = 'confused' | 'listening' | 'confident' | 'surprised' | 'celebrating';
 
 class CanvasErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -230,6 +239,8 @@ function HumanFigure({
   bubbleOffset = [0, 2.52, 0.22],
   bubbleScale = [1.65, 0.5, 1],
   phase = 0,
+  speakerId,
+  speakingRef,
 }: {
   jacket: string;
   inner?: string;
@@ -249,6 +260,8 @@ function HumanFigure({
   bubbleOffset?: [number, number, number];
   bubbleScale?: [number, number, number];
   phase?: number;
+  speakerId?: SpeakerId;
+  speakingRef?: MutableRefObject<SpeakingState>;
 }) {
   const rootRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -273,12 +286,15 @@ function HumanFigure({
     const walk = walkRef?.current ?? 0;
     const lookYaw = lookYawRef?.current ?? 0;
 
-    // Smooth periodic blink
+    // Smooth periodic blink + subtle impressed widen when 'surprised'
     const blinkCycle = (t + phase * 1.3) % 4.4;
-    const eyeScaleY = blinkCycle > 4.24 ? 0.14 : 1;
+    const baseEyeScaleY = blinkCycle > 4.24 ? 0.14 : mood === 'surprised' ? 1.18 : 1;
+    const baseEyeScaleX = mood === 'surprised' ? 1.14 : 1;
     if (eyeLRef.current && eyeRRef.current) {
-      eyeLRef.current.scale.y = THREE.MathUtils.damp(eyeLRef.current.scale.y, eyeScaleY, 24, dt);
-      eyeRRef.current.scale.y = THREE.MathUtils.damp(eyeRRef.current.scale.y, eyeScaleY, 24, dt);
+      eyeLRef.current.scale.y = THREE.MathUtils.damp(eyeLRef.current.scale.y, baseEyeScaleY, 16, dt);
+      eyeRRef.current.scale.y = THREE.MathUtils.damp(eyeRRef.current.scale.y, baseEyeScaleY, 16, dt);
+      eyeLRef.current.scale.x = THREE.MathUtils.damp(eyeLRef.current.scale.x, baseEyeScaleX, 12, dt);
+      eyeRRef.current.scale.x = THREE.MathUtils.damp(eyeRRef.current.scale.x, baseEyeScaleX, 12, dt);
     }
 
     // Body breathing / walking / natural celebration hop
@@ -302,6 +318,11 @@ function HumanFigure({
         hRotY += Math.sin(t * 1.5 + phase) * 0.15;
         hRotX = 0.07;
         hRotZ = Math.sin(t * 1.2 + phase) * 0.05;
+      } else if (mood === 'surprised') {
+        // Naturally look up slightly at the unlocked card with gentle impressed tilt
+        hRotY = -0.18 + Math.sin(t * 1.2 + phase) * 0.04;
+        hRotX = -0.13;
+        hRotZ = Math.sin(t * 1.1 + phase) * 0.04;
       } else if (mood === 'listening') {
         hRotX = Math.sin(t * 2.1 + phase) * 0.04;
       } else if (mood === 'celebrating') {
@@ -317,26 +338,33 @@ function HumanFigure({
     // Eyebrows convey emotion clearly
     if (browLRef.current && browRRef.current) {
       const browRot =
-        mood === 'confused' ? -0.28 : mood === 'celebrating' ? 0.14 : mood === 'confident' ? 0.08 : 0;
+        mood === 'confused' ? -0.28 : mood === 'celebrating' ? 0.14 : mood === 'surprised' ? 0.04 : mood === 'confident' ? 0.08 : 0;
       const browY =
-        mood === 'confused' ? 0.064 : mood === 'celebrating' ? 0.082 : mood === 'confident' ? 0.075 : 0.07;
-      browLRef.current.rotation.z = THREE.MathUtils.damp(browLRef.current.rotation.z, browRot, 6, dt);
-      browRRef.current.rotation.z = THREE.MathUtils.damp(browRRef.current.rotation.z, -browRot, 6, dt);
-      browLRef.current.position.y = THREE.MathUtils.damp(browLRef.current.position.y, browY, 6, dt);
-      browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 6, dt);
+        mood === 'confused' ? 0.064 : mood === 'surprised' ? 0.092 : mood === 'celebrating' ? 0.082 : mood === 'confident' ? 0.075 : 0.07;
+      browLRef.current.rotation.z = THREE.MathUtils.damp(browLRef.current.rotation.z, browRot, 7, dt);
+      browRRef.current.rotation.z = THREE.MathUtils.damp(browRRef.current.rotation.z, -browRot, 7, dt);
+      browLRef.current.position.y = THREE.MathUtils.damp(browLRef.current.position.y, browY, 7, dt);
+      browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 7, dt);
     }
 
-    // Dynamic mouth shape & position:
+    // Dynamic mouth shape & position + live audio lip-sync!
     // torusGeometry(arc=Math.PI) draws upper arc (frown ⌢) at z=0 and smile (◡) at z=Math.PI!
+    const isSpeaking = Boolean(speakerId && speakingRef?.current?.speaker === speakerId);
+    const speakLevel = isSpeaking ? Math.min(1, speakingRef!.current.level) : 0;
     if (mouthRef.current) {
       const targetRot = mood === 'confused' ? 0 : Math.PI;
-      const targetY = mood === 'confused' ? -0.095 : mood === 'celebrating' ? -0.064 : -0.068;
-      const targetSX = mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
-      const targetSY = mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
+      const baseY = mood === 'confused' ? -0.095 : mood === 'surprised' ? -0.078 : mood === 'celebrating' ? -0.064 : -0.068;
+      const baseSX = mood === 'surprised' ? 0.62 : mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
+      const baseSY = mood === 'surprised' ? 0.92 : mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
+      // Add smooth syllable openness driven by real voiceover amplitude
+      const targetY = isSpeaking ? baseY - speakLevel * 0.01 : baseY;
+      const targetSX = isSpeaking ? baseSX * (0.9 + speakLevel * 0.28) : baseSX;
+      const targetSY = isSpeaking ? Math.max(0.7, baseSY + speakLevel * 1.45) : baseSY;
+      const dampRate = isSpeaking ? 18 : 7;
       mouthRef.current.rotation.z = THREE.MathUtils.damp(mouthRef.current.rotation.z, targetRot, 7, dt);
-      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, 7, dt);
-      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, 7, dt);
-      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, 7, dt);
+      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, dampRate, dt);
+      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, dampRate, dt);
+      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, dampRate, dt);
     }
 
     // Rosy cheek warmth rises gently when happy / celebrating
@@ -360,15 +388,23 @@ function HumanFigure({
         lShoulderX = Math.sin(walk) * 0.28;
         rElbowX = -0.28;
         lElbowX = -0.45;
+      } else if (mood === 'surprised') {
+        // Natural impressed reaction — hands relaxed and WIDE away from faces so expressions stay 100% visible!
+        rShoulderX = -0.35;
+        rShoulderZ = -0.42;
+        rElbowX = -0.45;
+        lShoulderX = isGuide ? -0.58 : -0.32;
+        lShoulderZ = isGuide ? 0.12 : 0.42;
+        lElbowX = isGuide ? -0.82 : -0.4;
       } else if (mood === 'celebrating') {
-        // Coordinated, calm joyful raised arms & gentle waves
-        const wave = Math.sin(t * 4.2 + phase) * 0.18;
-        rShoulderX = -2.45;
-        rShoulderZ = -0.42 + wave;
-        rElbowX = -0.25;
-        lShoulderX = isGuide ? -0.58 : -2.35;
-        lShoulderZ = isGuide ? 0.16 : 0.42 - wave;
-        lElbowX = isGuide ? -0.5 : -0.25;
+        // Arms spread WIDE out & up above shoulders — NEVER blocking their faces!
+        const wave = Math.sin(t * 4.2 + phase) * 0.14;
+        rShoulderX = -2.25;
+        rShoulderZ = -0.78 + wave;
+        rElbowX = -0.22;
+        lShoulderX = isGuide ? -0.58 : -2.2;
+        lShoulderZ = isGuide ? 0.16 : 0.78 - wave;
+        lElbowX = isGuide ? -0.5 : -0.22;
       } else if (isGuide) {
         // Cool relaxed posture: left palm holds tablet steady, right hand gestures smoothly up at the projection
         lShoulderX = -0.62;
@@ -725,7 +761,7 @@ function ResponsiveCamera() {
   return null;
 }
 
-function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOption }: Scope3DProps) {
+function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOption, speakingRef }: Scope3DProps) {
   const worldRef = useRef<THREE.Group>(null);
   const guideGroupRef = useRef<THREE.Group>(null);
   const boardRef = useRef<THREE.Group>(null);
@@ -752,6 +788,9 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   const bRohanRef = useRef<THREE.Mesh | null>(null);
   const bKabirRef = useRef<THREE.Mesh | null>(null);
   const bSamRef = useRef<THREE.Mesh | null>(null);
+  const bSam2Ref = useRef<THREE.Mesh | null>(null);
+  const bSam3Ref = useRef<THREE.Mesh | null>(null);
+  const bSam4Ref = useRef<THREE.Mesh | null>(null);
 
   const shadowTex = useMemo(() => makeSoftShadowTexture(), []);
   const floorGlowTex = useMemo(() => makeFloorGlowTexture(), []);
@@ -763,6 +802,9 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       rohan: makeShortBubble('Pay now or later?', '#A13D47', true),
       kabir: makeShortBubble('No delivery date…', '#B77932', true),
       sam: makeShortBubble('Relax. Drop it here.', '#642B38', false),
+      sam2: makeShortBubble('Every claim gets a quote.', '#642B38', false),
+      sam3: makeShortBubble('Resolve once. Unblock work.', '#642B38', false),
+      sam4: makeShortBubble('New asks never break v1.0.', '#642B38', false),
     }),
     [],
   );
@@ -834,13 +876,14 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       moodRef.current = 'listening';
       lookYawRef.current = 0.24;
     } else if (p < 0.82) {
-      moodRef.current = decisionResolved && p < 0.68 ? 'celebrating' : 'confident';
+      // Natural impressed surprise when Decision D-01 is clicked — NOT celebrating early!
+      moodRef.current = decisionResolved && p < 0.68 ? 'surprised' : 'confident';
       lookYawRef.current = p < 0.66 ? 0.1 : 0;
     } else {
       moodRef.current = 'celebrating';
       lookYawRef.current = 0;
     }
-    guideMoodRef.current = p >= 0.82 || (p >= 0.52 && decisionResolved && p < 0.68) ? 'celebrating' : 'confident';
+    guideMoodRef.current = p >= 0.82 ? 'celebrating' : 'confident';
     celebrateVisRef.current = smoothstep(0.83, 0.86, p) * (1 - smoothstep(0.91, 0.94, p));
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
 
@@ -905,6 +948,9 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     setBubbleVis(bRohanRef.current, b1);
     setBubbleVis(bKabirRef.current, b1);
     setBubbleVis(bSamRef.current, smoothstep(samSpeaksAt, samSpeaksAt + 0.03, p) * (1 - smoothstep(0.32, 0.35, p)));
+    setBubbleVis(bSam2Ref.current, smoothstep(0.35, 0.38, p) * (1 - smoothstep(0.47, 0.50, p)));
+    setBubbleVis(bSam3Ref.current, smoothstep(0.53, 0.56, p) * (1 - smoothstep(0.65, 0.68, p)));
+    setBubbleVis(bSam4Ref.current, smoothstep(0.70, 0.73, p) * (1 - smoothstep(0.79, 0.82, p)));
 
     // Other 3 step naturally closer and angle toward Sam's tablet at the exact moment he speaks
     const gather = smoothstep(samSpeaksAt, 0.42, p) * (1 - smoothstep(0.82, 0.88, p));
@@ -942,10 +988,12 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       safeRef.current.scale.setScalar(Math.max(0.01, gv));
     }
     if (holdRef.current) {
+      const gv = gateIn * (1 - gateOut);
       holdRef.current.visible = gv > 0.02;
       holdRef.current.scale.setScalar(Math.max(0.01, gv));
-      holdRef.current.position.x = THREE.MathUtils.damp(holdRef.current.position.x, decisionResolved ? -1.45 : 1.45, 5, dt);
-      holdRef.current.position.y = THREE.MathUtils.damp(holdRef.current.position.y, decisionResolved ? 2.55 : 3.35, 5, dt);
+      // Unlocked card glides cleanly beside SAFE TO START — zero overlap with either card OR Maya's head!
+      holdRef.current.position.x = THREE.MathUtils.damp(holdRef.current.position.x, decisionResolved ? 0.95 : 1.48, 5, dt);
+      holdRef.current.position.y = THREE.MathUtils.damp(holdRef.current.position.y, 3.38, 5, dt);
     }
 
     // Scene 5: Baseline v1 -> v2 — strictly between 0.70 and 0.82, completely gone before Celebration!
@@ -1020,18 +1068,31 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
 
         {/* 3 Expressive Freelancers — staggered thought bubbles, smoothly turn toward Sam's tablet! */}
         <group ref={mayaGroupRef} position={[-2.05, 0, -0.22]} rotation={[0, 0.28, 0]}>
-          <HumanFigure style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
+          <HumanFigure speakerId="maya" speakingRef={speakingRef} style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
         </group>
         <group ref={rohanGroupRef} position={[-0.3, 0, -0.4]} rotation={[0, 0.04, 0]}>
-          <HumanFigure style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
+          <HumanFigure speakerId="rohan" speakingRef={speakingRef} style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
         </group>
         <group ref={kabirGroupRef} position={[1.25, 0, -0.2]} rotation={[0, -0.28, 0]}>
-          <HumanFigure style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
+          <HumanFigure speakerId="kabir" speakingRef={speakingRef} style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
         </group>
 
         {/* 4th — Chill Sam (hidden until he walks in!) */}
         <group ref={guideGroupRef} position={[5.4, 0, 0.18]} visible={false}>
-          <HumanFigure style="guide" isGuide jacket="#642B38" pants="#292326" skin="#EFC0A2" hair="#292326" position={[0, 0, 0]} moodRef={guideMoodRef} walkRef={walkRef} bubbleTex={bubbles.sam} bubbleRef={bSamRef} bubbleOffset={[0, 2.55, 0.28]} bubbleScale={[1.62, 0.49, 1]} phase={0.7} />
+          <HumanFigure speakerId="sam" speakingRef={speakingRef} style="guide" isGuide jacket="#642B38" pants="#292326" skin="#EFC0A2" hair="#292326" position={[0, 0, 0]} moodRef={guideMoodRef} walkRef={walkRef} bubbleTex={bubbles.sam} bubbleRef={bSamRef} bubbleOffset={[0, 2.52, 0.28]} bubbleScale={[1.66, 0.48, 1]} phase={0.7} />
+          {/* Follow-up explanation bubbles synced to Evidence, Gate & Version beats */}
+          <mesh ref={bSam2Ref} position={[0, 2.52, 0.28]} scale={[1.76, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam2} transparent depthTest={false} />
+          </mesh>
+          <mesh ref={bSam3Ref} position={[0, 2.52, 0.28]} scale={[1.82, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam3} transparent depthTest={false} />
+          </mesh>
+          <mesh ref={bSam4Ref} position={[0, 2.52, 0.28]} scale={[1.82, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam4} transparent depthTest={false} />
+          </mesh>
         </group>
 
         {/* Tasteful low-overhead Celebration Sparkles */}
@@ -1051,10 +1112,10 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
             <meshStandardMaterial color={decisionResolved ? '#642B38' : '#292326'} emissive={decisionResolved ? '#873F4C' : '#B77932'} emissiveIntensity={0.65} />
           </mesh>
         </group>
-        <group ref={safeRef} position={[-1.45, 3.35, -0.1]} visible={false}>
+        <group ref={safeRef} position={[-1.02, 3.38, -0.1]} visible={false}>
           <mesh><planeGeometry args={[1.72, 0.72]} /><meshBasicMaterial map={cards.safe} transparent /></mesh>
         </group>
-        <group ref={holdRef} position={[1.45, 3.35, -0.1]} visible={false}>
+        <group ref={holdRef} position={[1.48, 3.38, -0.05]} visible={false}>
           <mesh><planeGeometry args={[1.72, 0.72]} /><meshBasicMaterial map={cards.hold} transparent /></mesh>
         </group>
 
