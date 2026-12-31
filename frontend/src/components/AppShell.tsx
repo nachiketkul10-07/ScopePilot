@@ -3,6 +3,8 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
+  Check,
+  ChevronsUpDown,
   Compass,
   FileCheck2,
   FilePlus2,
@@ -25,18 +27,18 @@ const NAV_GROUPS = [
   {
     label: 'Workflow',
     items: [
-      { to: '/app/overview', label: 'Overview', icon: LayoutDashboard },
-      { to: '/app/new', label: 'New Analysis', icon: FilePlus2 },
-      { to: '/app/evidence', label: 'Evidence Review', icon: Quote },
-      { to: '/app/decisions', label: 'Decision Workspace', icon: GitBranch },
+      { to: '/app/overview', label: 'Overview', icon: LayoutDashboard, step: '01' },
+      { to: '/app/new', label: 'New Analysis', icon: FilePlus2, step: '02' },
+      { to: '/app/evidence', label: 'Evidence Review', icon: Quote, step: '03' },
+      { to: '/app/decisions', label: 'Decision Workspace', icon: GitBranch, step: '04' },
     ],
   },
   {
     label: 'Governance',
     items: [
-      { to: '/app/brief', label: 'Project Brief', icon: FileCheck2 },
-      { to: '/app/compare', label: 'Scope Comparison', icon: GitCompare },
-      { to: '/app/versions', label: 'Version History', icon: History },
+      { to: '/app/brief', label: 'Project Brief', icon: FileCheck2, step: '05' },
+      { to: '/app/compare', label: 'Scope Comparison', icon: GitCompare, step: '06' },
+      { to: '/app/versions', label: 'Version History', icon: History, step: '07' },
     ],
   },
 ];
@@ -61,29 +63,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const currentNav = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
+  const counts = activeRequest?.counts;
+
+  // Live milestone completion state derived directly from backend counts
+  const stageDone: Record<string, boolean> = {
+    '/app/overview': Boolean(activeRequest),
+    '/app/new': Boolean(activeRequest && counts && counts.findings_total > 0),
+    '/app/evidence': Boolean(counts && counts.confirmed > 0),
+    '/app/decisions': Boolean(counts && counts.decisions_total > 0 && counts.open_decisions === 0),
+    '/app/brief': Boolean(activeRequest?.latest_version_number && activeRequest.latest_version_number >= 1),
+    '/app/compare': Boolean(counts && counts.scope_changes > 0),
+    '/app/versions': Boolean(activeRequest?.latest_version_number && activeRequest.latest_version_number >= 2),
+  };
 
   const renderSidebarContent = (isMobile = false) => {
     const isNarrow = collapsed && !isMobile;
 
     return (
       <div className="h-full flex flex-col text-surface relative overflow-hidden">
-        {/* Subtle decorative ambient sheen */}
+        {/* Subtle Champagne ambient sheen */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full opacity-20 blur-3xl"
+          className="pointer-events-none absolute -top-20 -right-16 w-52 h-52 rounded-full opacity-15 blur-3xl"
           style={{ background: '#D9BFA5' }}
         />
 
         {/* Brand Header */}
         <div
-          className={`h-16 border-b border-white/10 shrink-0 flex items-center relative z-10 ${
+          className={`h-16 border-b border-teal-border/15 shrink-0 flex items-center relative z-10 ${
             isNarrow ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
           {isNarrow ? (
-            <Link to="/" title="ScopePilot" className="w-9 h-9 rounded-xl bg-surface flex items-center justify-center shadow-sm hover:scale-105 transition-transform">
+            <Link
+              to="/"
+              title="ScopePilot"
+              className="w-9 h-9 rounded-xl bg-[#FBF6F0] flex items-center justify-center shadow-sm hover:scale-105 transition-transform"
+            >
               <img src="/scopepilot-favicon.png" alt="ScopePilot" className="w-6 h-6 object-contain" />
             </Link>
           ) : (
@@ -107,7 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setCollapsed(true)}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
-              className="p-1.5 rounded-lg text-white/65 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-1.5 rounded-lg text-white/55 hover:text-teal-border hover:bg-white/10 transition-colors"
             >
               <PanelLeftClose className="w-4 h-4" />
             </button>
@@ -122,144 +141,219 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setCollapsed(false)}
               aria-label="Expand sidebar"
               title="Expand sidebar"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-white/70 hover:text-teal-border hover:bg-white/10 transition-colors"
             >
               <PanelLeftOpen className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* Glass-Inset Active Project Switcher */}
+        {/* Custom Animated Project Picker */}
         {!isNarrow && (
-          <div className="px-4 py-4 border-b border-white/10 relative z-10">
+          <div className="px-4 py-4 border-b border-teal-border/15 relative z-20">
             <div className="flex items-center justify-between mb-1.5">
-              <label
-                htmlFor="project-select"
-                className="text-[10px] font-mono uppercase tracking-[0.14em] text-teal-border/90 font-semibold"
-              >
+              <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-teal-border/80 font-semibold">
                 Active Project
-              </label>
+              </span>
               {activeRequest && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-white/10 text-teal-border">
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/8 border border-teal-border/20 text-teal-border">
                   <span className="w-1.5 h-1.5 rounded-full bg-confirmed" />
                   {activeRequest.latest_version_number ? `v${activeRequest.latest_version_number}` : 'Draft'}
                 </span>
               )}
             </div>
-            <select
-              id="project-select"
-              value={activeRequest?.id || ''}
-              onChange={(e) => selectRequest(e.target.value)}
-              className="w-full h-9 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-medium px-2.5 focus:bg-white/15 focus:border-teal-border/60 focus:outline-none transition-colors"
-            >
-              {requests.length === 0 && (
-                <option value="" className="text-navy">No projects yet</option>
-              )}
-              {requests.map((r) => (
-                <option key={r.id} value={r.id} className="text-navy">
-                  {r.title}
-                </option>
-              ))}
-            </select>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setPickerOpen((o) => !o)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-teal-border/20 text-left transition-all"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-surface truncate">
+                    {activeRequest?.title || 'Select project'}
+                  </div>
+                  {activeRequest && (
+                    <div className="text-[10px] font-mono text-white/55 truncate mt-0.5">
+                      {activeRequest.counts.confirmed} confirmed · {activeRequest.counts.open_decisions} open
+                    </div>
+                  )}
+                </div>
+                <ChevronsUpDown className="w-3.5 h-3.5 text-teal-border/75 shrink-0" />
+              </button>
+
+              <AnimatePresence>
+                {pickerOpen && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setPickerOpen(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute left-0 right-0 mt-2 rounded-xl bg-[#2A2226] border border-teal-border/25 shadow-elevated overflow-hidden z-20 max-h-60 overflow-y-auto"
+                    >
+                      {requests.map((r) => {
+                        const selected = r.id === activeRequest?.id;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              selectRequest(r.id);
+                              setPickerOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2.5 border-b border-white/5 last:border-0 transition-colors flex items-center justify-between gap-2 ${
+                              selected ? 'bg-teal/40 text-surface' : 'hover:bg-white/5 text-white/80'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{r.title}</div>
+                              <div className="text-[10px] font-mono text-white/55 mt-0.5">
+                                {r.latest_version_number ? `v${r.latest_version_number}` : 'Draft'} · {r.counts.confirmed} confirmed
+                              </div>
+                            </div>
+                            {selected && <Check className="w-3.5 h-3.5 text-teal-border shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         )}
 
-        {/* Grouped Navigation with Sliding Active Pill (layoutId) */}
+        {/* Grouped Navigation — Oxblood Glass Active Pill + Subtle Vertical Progress Line & Checkmarks */}
         <nav className="flex-1 px-3 py-4 flex flex-col gap-5 overflow-y-auto relative z-10" aria-label="Workspace navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="flex flex-col gap-1">
               {!isNarrow && (
-                <div className="px-3 mb-1 text-[10px] font-mono font-semibold uppercase tracking-[0.16em] text-white/45">
+                <div className="px-3 mb-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.18em] text-teal-border/50">
                   {group.label}
                 </div>
               )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = location.pathname.startsWith(item.to);
-                const openCount =
-                  item.to === '/app/decisions' ? activeRequest?.counts?.open_decisions ?? 0 : 0;
 
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    title={isNarrow ? item.label : undefined}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="relative block rounded-xl group"
-                  >
-                    {/* Animated sliding active pill */}
-                    {isActive && (
-                      <motion.span
-                        layoutId={isMobile ? 'mobileActivePill' : 'desktopActivePill'}
-                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        className="absolute inset-0 rounded-xl bg-surface shadow-elevated"
-                      />
-                    )}
+              <div className="relative flex flex-col gap-1">
+                {/* Subtle vertical workflow connector line */}
+                {!isNarrow && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-[23px] top-5 bottom-5 w-px bg-gradient-to-b from-teal-border/25 via-white/10 to-teal-border/20"
+                  />
+                )}
 
-                    <motion.span
-                      whileHover={{ x: isNarrow ? 0 : 2 }}
-                      transition={{ duration: 0.14 }}
-                      className={`relative z-10 flex items-center ${
-                        isNarrow ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5'
-                      } text-[13px] font-medium transition-colors ${
-                        isActive ? 'text-navy font-semibold' : 'text-white/80 group-hover:text-white'
-                      }`}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = location.pathname.startsWith(item.to);
+                  const isDone = stageDone[item.to];
+                  const openCount =
+                    item.to === '/app/decisions' ? activeRequest?.counts?.open_decisions ?? 0 : 0;
+
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      title={isNarrow ? item.label : undefined}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="relative block rounded-xl group"
                     >
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                          isActive
-                            ? 'bg-teal/12 text-teal'
-                            : 'bg-white/5 text-white/75 group-hover:bg-white/15 group-hover:text-white'
+                      {/* Refined translucent Oxblood glass active pill + Champagne left indicator */}
+                      {isActive && (
+                        <motion.span
+                          layoutId={isMobile ? 'mobileActivePill' : 'desktopActivePill'}
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                          className="absolute inset-0 rounded-xl border border-teal-border/35 shadow-soft"
+                          style={{
+                            background: 'linear-gradient(110deg, rgba(135, 63, 76, 0.46) 0%, rgba(100, 43, 56, 0.28) 100%)',
+                          }}
+                        >
+                          <span className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-teal-border" />
+                        </motion.span>
+                      )}
+
+                      <motion.span
+                        whileHover={{ x: isNarrow ? 0 : 2 }}
+                        transition={{ duration: 0.14 }}
+                        className={`relative z-10 flex items-center ${
+                          isNarrow ? 'justify-center px-2 py-2.5' : 'gap-3 px-2.5 py-2.5'
+                        } text-[13px] font-medium transition-colors ${
+                          isActive ? 'text-teal-border font-semibold' : 'text-white/75 group-hover:text-surface'
                         }`}
                       >
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      {!isNarrow && <span className="truncate">{item.label}</span>}
-                      {!isNarrow && openCount > 0 && (
+                        {/* Icon node with subtle live completion indicator */}
                         <span
-                          className={`ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[10px] font-bold rounded-full ${
-                            isActive ? 'bg-unclear text-surface' : 'bg-unclear text-surface shadow-sm'
+                          className={`relative w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors border ${
+                            isActive
+                              ? 'bg-teal-border/15 border-teal-border/40 text-teal-border'
+                              : isDone
+                                ? 'bg-[#211B1F] border-confirmed/40 text-white/85 group-hover:border-confirmed/70'
+                                : 'bg-[#211B1F] border-white/10 text-white/65 group-hover:border-white/25 group-hover:text-white'
                           }`}
                         >
-                          {openCount}
+                          <Icon className="w-3.5 h-3.5" />
+                          {isDone && (
+                            <span
+                              title="Stage completed"
+                              className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-confirmed border border-[#211B1F] flex items-center justify-center"
+                            >
+                              <Check className="w-2 h-2 text-surface stroke-[3]" />
+                            </span>
+                          )}
                         </span>
-                      )}
-                      {isNarrow && openCount > 0 && (
-                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-unclear ring-2 ring-navy-deep" />
-                      )}
-                    </motion.span>
-                  </NavLink>
-                );
-              })}
+
+                        {!isNarrow && (
+                          <span className="truncate flex-1">{item.label}</span>
+                        )}
+
+                        {!isNarrow && openCount > 0 ? (
+                          <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[10px] font-bold rounded-full bg-unclear text-surface shadow-sm">
+                            {openCount}
+                          </span>
+                        ) : !isNarrow ? (
+                          <span className={`font-mono text-[10px] ${isActive ? 'text-teal-border/80' : 'text-white/30'}`}>
+                            {item.step}
+                          </span>
+                        ) : null}
+
+                        {isNarrow && openCount > 0 && (
+                          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-unclear ring-2 ring-navy-deep" />
+                        )}
+                      </motion.span>
+                    </NavLink>
+                  );
+                })}
+              </div>
             </div>
           ))}
         </nav>
 
         {/* Bottom Demo Guide Toggle + User Card */}
-        <div className="p-3 border-t border-white/10 flex flex-col gap-2.5 shrink-0 relative z-10">
+        <div className="p-3 border-t border-teal-border/15 flex flex-col gap-2.5 shrink-0 relative z-10">
           {!demoPanelOpen && !isNarrow && (
             <button
               type="button"
               onClick={() => setDemoPanelOpen(true)}
-              className="w-full flex items-center justify-center gap-1.5 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-semibold transition-colors"
+              className="w-full flex items-center justify-center gap-1.5 h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-teal-border/20 text-xs font-semibold text-teal-border transition-colors"
             >
-              <Compass className="w-3.5 h-3.5 text-teal-border" />
+              <Compass className="w-3.5 h-3.5" />
               <span>Show Demo Guide</span>
             </button>
           )}
           <div
-            className={`rounded-xl bg-white/8 border border-white/10 flex items-center ${
+            className={`rounded-xl bg-white/[0.05] border border-white/10 flex items-center ${
               isNarrow ? 'justify-center p-2' : 'gap-2.5 p-2.5'
             }`}
           >
-            <span className="relative w-8 h-8 rounded-full bg-gradient-to-br from-teal-border/30 to-white/15 border border-white/25 flex items-center justify-center text-xs font-bold shrink-0">
+            <span className="relative w-8 h-8 rounded-full bg-teal/50 border border-teal-border/40 flex items-center justify-center text-xs font-bold text-teal-border shrink-0">
               {(user?.name || 'D')[0].toUpperCase()}
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-confirmed border-2 border-navy-deep" />
             </span>
             {!isNarrow && (
               <div className="min-w-0">
-                <div className="text-xs font-semibold truncate text-white">{user?.name || 'Demo Reviewer'}</div>
-                <div className="text-[10px] text-white/65 truncate">{user?.email || 'demo@scopepilot.app'}</div>
+                <div className="text-xs font-semibold truncate text-surface">{user?.name || 'Demo Reviewer'}</div>
+                <div className="text-[10px] text-white/55 truncate">{user?.email || 'demo@scopepilot.app'}</div>
               </div>
             )}
           </div>
@@ -272,7 +366,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex bg-canvas">
       {/* Desktop Animated Collapsible Sidebar */}
       <motion.aside
-        animate={{ width: collapsed ? 78 : 268 }}
+        animate={{ width: collapsed ? 78 : 272 }}
         transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         className="hidden lg:block shrink-0 sidebar-gradient sticky top-0 h-screen shadow-elevated z-30"
       >
