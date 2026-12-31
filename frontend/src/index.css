@@ -86,6 +86,21 @@
   animation: skeletonShimmer 1.5s ease-in-out infinite;
 }
 
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.animate-flow-dash {
+  animation: flowDash 1.4s linear infinite;
+}
+
+.graph-dot-grid {
+  background-image: radial-gradient(rgba(41, 35, 38, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
