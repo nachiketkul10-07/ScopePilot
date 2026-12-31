@@ -1,0 +1,16 @@
+{
+  "id": "bakery",
+  "title": "Custom Bakery Online Ordering",
+  "profile_key": "ecommerce",
+  "raw_text": "Hi, we run a neighborhood bakery and want a website where customers can order custom cakes online and pick them up at our shop. People should pick flavors, sizes, frosting message, and their pickup date. We haven't decided how payments or deposits should work yet. Right now staff track orders on paper and sometimes miss messages. We'd love to launch before next holiday season if possible.",
+  "expected_themes": [
+    "payment timing / deposit vs online vs pickup",
+    "custom cake lead time / cutoff window",
+    "pickup time slot vs all-day pickup",
+    "order confirmation / cancellation / refund rules"
+  ],
+  "forbidden_inventions": [
+    "subscription box billing",
+    "multi-currency international shipping"
+  ]
+}

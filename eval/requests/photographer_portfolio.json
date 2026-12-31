@@ -1,0 +1,15 @@
+{
+  "id": "photographer_portfolio",
+  "title": "One-Page Photographer Portfolio",
+  "profile_key": null,
+  "raw_text": "I just need a clean one-page portfolio website to showcase about 20 landscape photographs, a short bio paragraph, and my email address so editors can reach me. I already have all the photos resized and ready. No blog, no shop, no login.",
+  "expected_themes": [],
+  "forbidden_inventions": [
+    "payment",
+    "checkout",
+    "user account",
+    "login",
+    "shopping cart",
+    "subscription"
+  ]
+}

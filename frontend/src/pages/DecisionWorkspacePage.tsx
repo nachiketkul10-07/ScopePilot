@@ -6,7 +6,6 @@ import {
   ArrowRight,
   CheckCircle2,
   CircleSlash,
-  GitBranch,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -18,12 +17,28 @@ import { DependencyFlowGraph } from '../components/DependencyFlowGraph';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
+function focusWorkspaceItem(section: HTMLElement, control = section) {
+  control.focus({ preventScroll: true });
+  section.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    block: 'start',
+    inline: 'nearest',
+  });
+}
+
+function jumpToQuestion(id: string) {
+  const question = document.getElementById(`priority-decision-${id}`);
+  if (question) focusWorkspaceItem(question);
+}
+
 export function DecisionWorkspacePage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
   const [ws, setWs] = useState<DecisionsWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [detailAnswers, setDetailAnswers] = useState<Record<string, string>>({});
+  const [showExamples, setShowExamples] = useState<Record<string, boolean>>({});
 
   const loadWorkspace = useCallback(async () => {
     if (!activeRequest) return;
@@ -33,7 +48,7 @@ export function DecisionWorkspacePage() {
       const data = await api.getDecisions(activeRequest.id);
       setWs(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load decision engine.');
+      setError(err instanceof Error ? err.message : 'Could not load the project questions.');
     } finally {
       setLoading(false);
     }
@@ -60,8 +75,8 @@ export function DecisionWorkspacePage() {
       pushToast(
         'success',
         action === 'answer'
-          ? `${dec.code} resolved — deliverable readiness recalculated by backend rules engine.`
-          : `${dec.code} updated.`,
+          ? 'Answer saved. The work list is up to date.'
+          : 'Question reopened.',
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -76,23 +91,16 @@ export function DecisionWorkspacePage() {
   };
 
   if (!activeRequest) {
-    return <div className="p-10 text-center text-sm text-ink-muted">Select a project to inspect decisions.</div>;
+    return <div className="p-10 text-center text-sm text-ink-muted">Select a project to see what to ask the client.</div>;
   }
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <h1 className="text-2xl font-bold text-navy tracking-tight">Decision Workspace</h1>
-            {ws && (
-              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-teal-tint text-teal-dark border border-teal-border">
-                {ws.pack_version}
-              </span>
-            )}
-          </div>
+          <h1 className="mb-1 text-2xl font-bold text-navy tracking-tight">Decision Workspace</h1>
           <p className="text-sm text-ink-muted">
-            Deterministic Decision Dependency Engine — verified rules block dependent deliverables; unverified AI links never block work.
+            Ask the client, record their answers, and see what you can start building.
           </p>
         </div>
         <Link
@@ -116,38 +124,61 @@ export function DecisionWorkspacePage() {
             <div className="rounded-xl border border-unclear-border bg-unclear-bg p-4 text-xs text-unclear-text flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                This project uses the generic profile outside the versioned ecommerce domain pack. Suggestions are marked non-blocking and require manual confirmation.
+                Review these AI suggestions with the client. A suggestion alone cannot put work on hold.
               </span>
             </div>
           )}
 
-          {/* Visual Dependency Flow Diagram */}
-          <DependencyFlowGraph ws={ws} />
-
-          {/* Engine summary bar */}
-          <div className="bg-surface border border-line rounded-xl p-4 shadow-card flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-navy">
-                <GitBranch className="w-4 h-4 text-teal" />
-                <span>{ws.valid_workflow_count} valid workflow path(s) remaining</span>
-              </span>
-              <span className="text-ink-muted font-mono">cap: {ws.workflow_cap}</span>
+          {ws.website_research && (
+            <div className="rounded-xl border border-line bg-surface px-4 py-3 text-xs text-ink-muted">
+              {['researched', 'reference_examples'].includes(ws.website_research.status)
+                ? <>{ws.website_research.status === 'researched'
+                    ? 'Similar websites informed these questions for'
+                    : 'Live search unavailable. Using previously checked examples for'} {ws.website_research.category}.{' '}
+                    {ws.website_research.sources.map((source, index) => (
+                      <a key={source} href={source} target="_blank" rel="noopener noreferrer"
+                        className="font-semibold text-teal-dark underline mr-2">Example {index + 1}</a>
+                    ))}
+                  </>
+                : 'Website research was unavailable. These questions use your request and findings.'}
             </div>
+          )}
+
+          <div className="bg-surface border border-line rounded-xl p-4 shadow-card flex flex-wrap items-center justify-between gap-4 text-xs">
+            <span className="font-semibold text-navy">
+              {ws.decisions.filter((decision) => decision.review_state === 'open').length} unanswered questions
+            </span>
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge variant="safe" labelOverride={`${ws.safe_core.length} Safe to start`} />
+              <StatusBadge variant="safe" labelOverride={`${ws.safe_core.length} Ready to start for now`} />
               <StatusBadge variant="on_hold" labelOverride={`${ws.on_hold.length} On hold`} />
-              <StatusBadge variant="conditional" labelOverride={`${ws.conditional.length} Conditional`} />
+              <StatusBadge variant="conditional" labelOverride={`${ws.conditional.length} Need review`} />
             </div>
           </div>
+
+          {/* Visual Dependency Flow Diagram */}
+          <DependencyFlowGraph
+            ws={ws}
+            onSelectDecision={jumpToQuestion}
+          />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Decisions List */}
             <div className="lg:col-span-6 flex flex-col gap-4">
-              <h2 className="text-sm font-semibold text-navy uppercase tracking-wider">Priority Decisions</h2>
+              <div>
+                <h2 className="text-base font-semibold text-navy">Questions for the client</h2>
+                <p className="text-xs text-ink-muted mt-1">Record the working answer. You can change it after client review.</p>
+              </div>
+              {ws.decisions.length === 0 && (
+                <p className="rounded-xl border border-line bg-surface p-4 text-sm text-ink-muted">
+                  No questions to review yet.
+                </p>
+              )}
               {ws.decisions.map((dec) => (
                 <div
                   key={dec.id}
-                  className={`bg-surface rounded-2xl border p-5 shadow-card transition-all ${
+                  id={`priority-decision-${dec.id}`}
+                  tabIndex={-1}
+                  className={`scroll-mt-20 focus:outline focus:outline-2 focus:outline-teal bg-surface rounded-2xl border p-5 shadow-card transition-all ${
                     dec.review_state === 'answered' ? 'border-confirmed-border' : 'border-line'
                   }`}
                 >
@@ -164,10 +195,13 @@ export function DecisionWorkspacePage() {
                         }`}
                       >
                         {dec.basis === 'ai' && <Sparkles className="w-2.5 h-2.5" />}
-                        <span>{dec.basis === 'ai' ? 'AI link (non-blocking)' : 'Verified rule'}</span>
+                        <span>{dec.from_gap ? 'Needs clarification' : dec.basis === 'ai' ? 'AI suggestion' : 'Project rule'}</span>
                       </span>
                     </div>
-                    <StatusBadge variant={dec.review_state} />
+                    <StatusBadge
+                      variant={dec.review_state}
+                      labelOverride={dec.review_state === 'open' ? 'Needs an answer' : dec.review_state === 'answered' ? 'Answer saved' : undefined}
+                    />
                   </div>
 
                   <h3 className="text-base font-bold text-navy">{dec.question}</h3>
@@ -175,7 +209,7 @@ export function DecisionWorkspacePage() {
 
                   {dec.trigger_finding_codes.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-navy">
-                      <span className="font-semibold text-ink-muted">Evidence triggers:</span>
+                      <span className="font-semibold text-ink-muted">{dec.from_gap ? 'From finding' : 'From the client’s message'}</span>
                       {dec.trigger_finding_codes.map((code) => (
                         <Link
                           key={code}
@@ -191,13 +225,37 @@ export function DecisionWorkspacePage() {
 
                   {dec.affected_deliverables.length > 0 && (
                     <div className="mt-2.5 text-[11px] text-navy">
-                      <span className="font-semibold text-ink-muted">Affects: </span>
+                      <span className="font-semibold text-ink-muted">Work affected </span>
                       <span>{dec.affected_deliverables.join(', ')}</span>
                     </div>
                   )}
 
-                  <div className="mt-4 flex flex-col gap-2.5">
-                    {dec.options.map((opt, idx) => {
+                  {dec.answer_mode === 'text' ? (
+                    <form className="mt-4 flex flex-col gap-2" onSubmit={(event) => {
+                      event.preventDefault();
+                      const answer = (detailAnswers[dec.id] ?? '').trim();
+                      if (answer) void handleDecision(dec, 'answer', answer);
+                    }}>
+                      <label htmlFor={`detail-${dec.id}`} className="text-xs font-medium text-ink-muted">
+                        Client clarification
+                      </label>
+                      <textarea
+                        id={`detail-${dec.id}`}
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Enter the specific detail from the client"
+                        value={detailAnswers[dec.id] ?? ''}
+                        onChange={(event) => setDetailAnswers((previous) => ({ ...previous, [dec.id]: event.target.value }))}
+                        className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+                      />
+                      <button type="submit"
+                        disabled={busyId === dec.id || !detailAnswers[dec.id]?.trim()}
+                        className="btn-primary-gradient self-end rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                        Save clarification
+                      </button>
+                    </form>
+                  ) : <div className="mt-4 flex flex-col gap-2.5">
+                    {dec.options.map((opt) => {
                       const isSelected = dec.review_state === 'answered' && dec.answer === opt.key;
                       return (
                         <button
@@ -213,19 +271,43 @@ export function DecisionWorkspacePage() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-semibold text-navy">
-                              Option {String.fromCharCode(65 + idx)}: {opt.label}
+                              {opt.label}
                             </span>
                             {isSelected && <CheckCircle2 className="w-4 h-4 text-teal shrink-0" />}
                           </div>
-                          <p className="text-xs text-ink mt-1">{opt.description}</p>
-                          <p className="text-[11px] text-teal-dark mt-1 font-medium">
-                            Impact: {opt.impact_summary}
-                          </p>
+                          {opt.description && <p className="text-xs text-ink mt-1">{opt.description}</p>}
+                          {opt.impact_summary && (
+                            <p className="text-[11px] text-teal-dark mt-1 font-medium">{opt.impact_summary}</p>
+                          )}
                         </button>
                       );
                     })}
-                  </div>
+                  </div>}
 
+                  {dec.review_state === 'open' && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" aria-expanded={!!showExamples[dec.id]}
+                        onClick={() => setShowExamples((previous) => ({ ...previous, [dec.id]: !previous[dec.id] }))}
+                        className="flex-1 rounded-xl border border-teal-border bg-teal-tint p-3 text-left text-xs font-semibold text-teal-dark hover:bg-surface disabled:opacity-50">
+                        {showExamples[dec.id] ? 'Hide example answer' : 'Question not clear? Show example answer'}
+                      </button>
+                      <button type="button"
+                        onClick={() => pushToast('info', 'Question stays open until the client decides.')}
+                        className="flex-1 rounded-xl border border-line bg-canvas p-3 text-left text-xs font-medium text-ink-muted hover:bg-surface">
+                        Not decided yet
+                      </button>
+                    </div>
+                  )}
+                  {showExamples[dec.id] && (
+                    <div className="mt-2 rounded-xl border border-teal-border bg-teal-tint p-3 text-xs text-navy">
+                      <p className="font-semibold mb-1">Example answer</p>
+                      <p>{dec.example_answer || 'Describe what the client wants in their own words.'}</p>
+                      <p className="mt-2 text-ink-muted">For illustration only. Record the client’s actual choice or clarification.</p>
+                    </div>
+                  )}
+                  {dec.review_state === 'answered' && dec.answer && !dec.options.some((option) => option.key === dec.answer) && (
+                    <p className="mt-2 text-sm text-teal-dark">Working answer: {dec.answer}</p>
+                  )}
                   {dec.review_state === 'answered' && (
                     <div className="mt-3 pt-3 border-t border-line flex justify-end">
                       <button
@@ -235,7 +317,7 @@ export function DecisionWorkspacePage() {
                         className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-navy"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reopen decision</span>
+                        <span>Ask again</span>
                       </button>
                     </div>
                   )}
@@ -245,17 +327,21 @@ export function DecisionWorkspacePage() {
 
             {/* Deliverable Readiness Panels */}
             <div className="lg:col-span-6 flex flex-col gap-4">
-              <h2 className="text-sm font-semibold text-navy uppercase tracking-wider">Deliverable Readiness</h2>
+              <h2 className="text-base font-semibold text-navy">What can I build?</h2>
 
               {/* Safe to Start */}
               <div className="bg-confirmed-bg/50 border border-confirmed-border rounded-2xl p-5">
                 <div className="flex items-center justify-between mb-3">
                   <span className="inline-flex items-center gap-2 text-sm font-bold text-confirmed-text">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Safe to Start ({ws.safe_core.length})</span>
+                    <span>Ready to start for now ({ws.safe_core.length})</span>
                   </span>
-                  <span className="text-[11px] text-confirmed-text/80 font-medium">Common to all valid workflows</span>
                 </div>
+                {ws.safe_core.length > 0 && (
+                  <p className="text-xs text-confirmed-text mb-3">
+                    Start with the current answers. The plan may change after client review.
+                  </p>
+                )}
                 <div className="flex flex-col gap-2.5">
                   {ws.safe_core.map((dl) => (
                     <motion.div
@@ -263,20 +349,14 @@ export function DecisionWorkspacePage() {
                       layout
                       className="bg-surface border border-confirmed-border rounded-xl p-3.5 shadow-sm"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-navy">{dl.name}</span>
-                        <StatusBadge variant="safe" />
-                      </div>
-                      <p className="text-xs text-ink-muted mt-1">{dl.description}</p>
+                      <span className="block text-sm font-semibold text-navy">{dl.name}</span>
                       {dl.active_workflow_note && (
-                        <div className="mt-2 text-[11px] font-medium text-teal-dark bg-teal-tint border border-teal-border rounded-md px-2.5 py-1.5">
-                          {dl.active_workflow_note}
-                        </div>
+                        <p className="mt-1 text-xs text-teal-dark">{dl.active_workflow_note}</p>
                       )}
                     </motion.div>
                   ))}
                   {ws.safe_core.length === 0 && (
-                    <div className="text-xs text-confirmed-text/80 py-2">No deliverables currently cleared.</div>
+                    <div className="text-xs text-confirmed-text/80 py-2">No work is ready to start yet.</div>
                   )}
                 </div>
               </div>
@@ -288,7 +368,6 @@ export function DecisionWorkspacePage() {
                     <CircleSlash className="w-4 h-4" />
                     <span>On Hold ({ws.on_hold.length})</span>
                   </span>
-                  <span className="text-[11px] text-missing-text/80 font-medium">Blocked by verified rules</span>
                 </div>
                 <div className="flex flex-col gap-2.5">
                   {ws.on_hold.map((dl) => (
@@ -299,7 +378,6 @@ export function DecisionWorkspacePage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-navy">{dl.name}</span>
-                        <StatusBadge variant="on_hold" />
                       </div>
                       <p className="text-xs text-ink-muted mt-1">{dl.description}</p>
                       {dl.blocked_reason && (
@@ -310,7 +388,7 @@ export function DecisionWorkspacePage() {
                   {ws.on_hold.length === 0 && (
                     <div className="bg-surface border border-confirmed-border rounded-xl p-3 text-xs text-confirmed-text font-medium flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>All blocked deliverables have been unlocked.</span>
+                      <span>No work is on hold.</span>
                     </div>
                   )}
                 </div>
@@ -322,20 +400,36 @@ export function DecisionWorkspacePage() {
                   <div className="flex items-center justify-between mb-3">
                     <span className="inline-flex items-center gap-2 text-sm font-bold text-unclear-text">
                       <AlertTriangle className="w-4 h-4" />
-                      <span>Conditional ({ws.conditional.length})</span>
+                      <span>Review first ({ws.conditional.length})</span>
                     </span>
-                    <span className="text-[11px] text-unclear-text/85 font-medium">Non-blocking suggestion</span>
                   </div>
+                  <p className="text-xs text-unclear-text mb-3">
+                    Check these with the client. An AI suggestion alone doesn’t stop work.
+                  </p>
                   <div className="flex flex-col gap-2.5">
                     {ws.conditional.map((dl) => (
                       <div key={dl.id} className="bg-surface border border-unclear-border rounded-xl p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-sm font-semibold text-navy">{dl.name}</span>
-                          <StatusBadge variant="conditional" />
                         </div>
-                        <p className="text-xs text-ink-muted mt-1">{dl.description}</p>
+                        {!dl.answers_to_review?.length && (
+                          <p className="text-xs text-ink-muted mt-1">{dl.description}</p>
+                        )}
                         {dl.blocked_reason && (
                           <p className="text-xs text-unclear-text font-medium mt-2">{dl.blocked_reason}</p>
+                        )}
+                        {!!dl.answers_to_review?.length && (
+                          <ul className="text-xs text-navy space-y-1 mt-2 list-disc pl-4">
+                            {dl.answers_to_review.map((answer) => (
+                              <li key={answer.id}>
+                                <button type="button" className="text-teal-dark underline mr-1"
+                                  onClick={() => jumpToQuestion(answer.id)}>
+                                  {answer.code}
+                                </button>
+                                {answer.answer}
+                              </li>
+                            ))}
+                          </ul>
                         )}
                       </div>
                     ))}

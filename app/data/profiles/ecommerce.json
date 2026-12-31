@@ -1,0 +1,45 @@
+{
+  "key": "ecommerce",
+  "name": "E-commerce",
+  "description": "Online product ordering, checkout, fulfillment, and catalog projects.",
+  "checklist": [
+    "Product catalogue structure, variants, and inventory tracking",
+    "Payment timing and supported payment methods (online, deposit, on pickup/delivery)",
+    "Delivery zones, pickup scheduling, and shipping rules",
+    "Cancellation, refund, and return policy",
+    "Tax/invoice handling and order notifications",
+    "Admin order management and staff permissions"
+  ],
+  "domain_rules": [
+    {
+      "id": "ecom_payment_timing",
+      "decision": "Is payment taken in full online, as a deposit, or on pickup/delivery?",
+      "options": ["Full online payment", "Deposit now, balance later", "Pay on pickup/delivery"],
+      "why_it_matters": "Changes checkout flow, refunds, and order management screens.",
+      "affects": ["Checkout", "Order management"],
+      "blocking": true,
+      "trigger_keywords": ["order", "buy", "shop", "cart", "checkout", "cake", "product", "store"]
+    },
+    {
+      "id": "ecom_guest_vs_account",
+      "decision": "Can customers place orders as guests, or must they create an account?",
+      "options": ["Guest checkout only", "Optional account creation", "Account required"],
+      "why_it_matters": "Determines authentication scope, order history pages, and privacy rules.",
+      "affects": ["Checkout", "Customer accounts"],
+      "blocking": false,
+      "trigger_keywords": ["customer", "order", "repeat", "history", "account", "login"]
+    }
+  ],
+  "workflow_alternatives": [
+    {
+      "name": "Direct online checkout",
+      "common_elements": ["Product selection", "Order summary", "Order confirmation"],
+      "distinct_elements": ["Payment gateway integration", "Automated receipts", "Instant refunds"]
+    },
+    {
+      "name": "Order request with manual approval",
+      "common_elements": ["Product selection", "Order summary", "Order confirmation"],
+      "distinct_elements": ["Staff quote/approval step", "Offline payment tracking"]
+    }
+  ]
+}

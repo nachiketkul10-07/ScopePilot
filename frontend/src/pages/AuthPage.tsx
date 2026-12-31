@@ -54,7 +54,7 @@ export function AuthPage({ register = false }: { register?: boolean }) {
           </label>
           <label className="block text-sm font-medium">
             Password
-            <input required type="password" minLength={register ? 6 : 1}
+            <input required type="password" minLength={register ? 12 : 1}
               maxLength={128}
               autoComplete={register ? 'new-password' : 'current-password'}
               value={password} onChange={e => setPassword(e.target.value)}

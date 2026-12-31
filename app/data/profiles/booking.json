@@ -1,0 +1,45 @@
+{
+  "key": "booking",
+  "name": "Booking",
+  "description": "Appointment, clinic, service slot, and multi-branch scheduling projects.",
+  "checklist": [
+    "Single vs. multi-branch or multi-staff calendar rules",
+    "Appointment durations, buffers, and blackout/holiday dates",
+    "Instant confirmation vs. staff approval before confirming",
+    "Rescheduling, cancellation cutoff, and no-show policy",
+    "Reminders (email/SMS/WhatsApp) and intake forms",
+    "Payments, deposits, or insurance handling"
+  ],
+  "domain_rules": [
+    {
+      "id": "booking_branch_calendar",
+      "decision": "Should schedules be managed independently per branch/practitioner or in one shared calendar?",
+      "options": ["Independent per branch/staff", "Shared pool across branches", "Staff assigned to specific days"],
+      "why_it_matters": "Determines database availability model and prevents double bookings.",
+      "affects": ["Availability engine", "Admin calendar"],
+      "blocking": true,
+      "trigger_keywords": ["branch", "branches", "location", "locations", "clinic", "staff", "doctor", "therapist"]
+    },
+    {
+      "id": "booking_confirmation_mode",
+      "decision": "Are bookings confirmed automatically or reviewed by staff first?",
+      "options": ["Instant confirmation", "Pending staff approval", "Auto for regulars, manual for new"],
+      "why_it_matters": "Changes notification triggers, slot locking, and admin queue workflows.",
+      "affects": ["Booking flow", "Notifications"],
+      "blocking": true,
+      "trigger_keywords": ["book", "booking", "appointment", "schedule", "slot", "reserve"]
+    }
+  ],
+  "workflow_alternatives": [
+    {
+      "name": "Real-time self-service booking",
+      "common_elements": ["Service selection", "Time slot picker", "Confirmation notice"],
+      "distinct_elements": ["Live conflict locking", "Calendar sync"]
+    },
+    {
+      "name": "Request-a-slot callback flow",
+      "common_elements": ["Service selection", "Time slot picker", "Confirmation notice"],
+      "distinct_elements": ["Staff confirmation queue", "Manual rescheduling"]
+    }
+  ]
+}

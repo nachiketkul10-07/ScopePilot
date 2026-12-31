@@ -1,0 +1,45 @@
+{
+  "key": "education_portal",
+  "name": "Education portal",
+  "description": "Tuition centres, courses, student/parent portals, attendance, and assessments.",
+  "checklist": [
+    "User roles (student, parent/guardian, teacher, admin) and permissions",
+    "Course/batch enrollment and waitlist rules",
+    "Attendance tracking, homework submissions, and grading",
+    "Fee billing schedule, receipts, and overdue reminders",
+    "Content access control (downloads, recordings, expiry)",
+    "Parent communication and progress reporting"
+  ],
+  "domain_rules": [
+    {
+      "id": "edu_parent_access",
+      "decision": "Do parents/guardians get their own login linked to students, or only students log in?",
+      "options": ["Separate parent and student logins", "Student login only", "Parent login only"],
+      "why_it_matters": "Changes account linking, privacy visibility, and notification routing.",
+      "affects": ["Authentication", "Student portal", "Notifications"],
+      "blocking": true,
+      "trigger_keywords": ["parent", "guardian", "student", "tuition", "school", "batch", "class"]
+    },
+    {
+      "id": "edu_fee_model",
+      "decision": "How are course fees tracked and collected?",
+      "options": ["Online recurring billing", "Manual invoice & bank transfer", "Per-term online payment"],
+      "why_it_matters": "Determines billing integrations, invoice records, and access gating.",
+      "affects": ["Billing", "Enrollment"],
+      "blocking": true,
+      "trigger_keywords": ["fee", "fees", "tuition", "payment", "enroll", "enrol", "subscription"]
+    }
+  ],
+  "workflow_alternatives": [
+    {
+      "name": "Managed batch enrollment",
+      "common_elements": ["Student roster", "Course schedule", "Progress records"],
+      "distinct_elements": ["Admin-assigned batches", "Term attendance sheets"]
+    },
+    {
+      "name": "Self-paced course portal",
+      "common_elements": ["Student roster", "Course schedule", "Progress records"],
+      "distinct_elements": ["Module unlock rules", "Automated completion certificates"]
+    }
+  ]
+}

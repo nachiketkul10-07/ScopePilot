@@ -4,44 +4,36 @@
 
 ScopePilot helps freelancers and digital agencies transform ambiguous client requests into evidence-backed requirements, resolved decisions, safe-to-start deliverables, immutable project briefs, and tracked scope versions.
 
-## Architecture
+## Combined build
 
-- **Frontend (`frontend/`)**: React 19, TypeScript, Vite, Tailwind CSS, Framer Motion, Lucide React
-- **Backend (`backend/`)**: Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, PostgreSQL 16 (with local SQLite dev fallback via `DATABASE_URL`)
-- **Rules Engine (`backend/app/rules/`)**:
-  - `span_validator.py`: Strict Unicode code-point verbatim span verification (`text[start:end] == quote`)
-  - `decision_engine.py`: Versioned Decision Dependency Engine (`cake_ecommerce_v1`) computing Safe-to-Start, On-Hold, and Conditional deliverables (unverified AI links never block work)
-  - `scope_diff.py`: Follow-up message comparator against immutable approved baselines
-- **LLM Adapter (`backend/app/llm/adapter.py`)**: Provider-independent adapter (45s timeout, 1 retry) with a transparent deterministic rules extractor (`deterministic-rules-v1`) when no external `LLM_API_KEY` is configured.
+- The React frontend lives in `frontend/`.
+- The combined FastAPI backend lives in the root `app/`. It includes Gemini, Contextual Decision Discovery, and the approval and scope-comparison rules.
+- The earlier prototype and its original Docker Compose setup remain in `backend/`. Use a separate database for the combined backend.
 
-## Quick Start (Local)
+### Run locally on Windows
 
-### 1. Backend
+From the repository root:
+
 ```powershell
-cd backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-```
-API docs: http://localhost:8000/docs
-
-### 2. Frontend
-```powershell
-cd frontend
-npm run dev
-```
-Open: http://localhost:5173
-
-### 3. PostgreSQL via Docker Compose (Optional)
-```powershell
-docker compose up --build
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m alembic upgrade head
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Running Tests
+Open [ScopePilot](http://127.0.0.1:8000). Sign in, register, or open the workspace to try an isolated demo. Add a fresh Gemini key to your local `.env` for live analysis. Use `DATABASE_URL` to select a different database before running migrations.
+
+### Run the combined backend tests
+
 ```powershell
-backend\.venv\Scripts\python.exe -m pytest backend\tests\test_api.py -v
+.\.venv\Scripts\python.exe -m pytest
 ```
 
 ## Seeded Judge Demo
-The backend automatically seeds the **Hearth & Crumb Bakery** cake-order project on startup:
+Opening an empty workspace seeds the **Hearth & Crumb Bakery** cake-order project:
 > "I need a website where customers can order cakes and pay online. Keep it simple, and I want it before the festival season."
 
 Use the floating **Judge Demo Guide** inside `/app/*` to step through:
