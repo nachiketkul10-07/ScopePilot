@@ -1,0 +1,217 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.9, pytest-8.3.5, pluggy-1.7.0 -- /Users/mugdhadeshpande/Downloads/ScopePilot-main/venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/mugdhadeshpande/Downloads/ScopePilot-git/backend
+plugins: anyio-4.17.0
+collecting ... collected 31 items
+
+tests/evaluation/test_evaluation.py::test_dataset_integrity PASSED
+tests/evaluation/test_evaluation.py::test_evaluation_report 
+=================================================================
+SCOPEPILOT EVALUATION REPORT
+Mode: Deterministic | External API disabled
+=================================================================
+E01 | FAIL | Expected: ['confirmed'] | Actual: ['confirmed', 'missing']
+E02 | FAIL | Expected: ['confirmed'] | Actual: ['missing', 'unclear']
+E03 | FAIL | Expected: ['confirmed'] | Actual: ['missing', 'unclear']
+E04 | FAIL | Expected: ['confirmed'] | Actual: ['missing', 'unclear']
+E05 | FAIL | Expected: ['confirmed'] | Actual: ['missing', 'unclear']
+E06 | FAIL | Expected: ['unclear'] | Actual: ['confirmed', 'missing']
+E07 | FAIL | Expected: ['unclear'] | Actual: ['missing', 'unclear']
+E08 | FAIL | Expected: ['unclear'] | Actual: ['missing', 'unclear']
+E09 | FAIL | Expected: ['unclear'] | Actual: ['missing', 'unclear']
+E10 | FAIL | Expected: ['unclear'] | Actual: ['confirmed', 'missing']
+E11 | FAIL | Expected: ['missing'] | Actual: ['missing', 'unclear']
+E12 | FAIL | Expected: ['missing'] | Actual: ['missing', 'unclear']
+E13 | FAIL | Expected: ['missing'] | Actual: ['missing', 'unclear']
+E14 | FAIL | Expected: ['missing'] | Actual: ['missing', 'unclear']
+E15 | FAIL | Expected: ['missing'] | Actual: ['missing', 'unclear']
+E16 | FAIL | Expected: ['contradiction'] | Actual: ['missing', 'unclear']
+E17 | FAIL | Expected: ['contradiction'] | Actual: ['confirmed', 'missing']
+E18 | FAIL | Expected: ['contradiction'] | Actual: ['missing', 'unclear']
+E19 | FAIL | Expected: ['contradiction'] | Actual: ['missing', 'unclear']
+E20 | FAIL | Expected: ['contradiction'] | Actual: ['missing', 'unclear']
+E21 | PASS | Expected: ['addition'] | Actual: ['addition']
+E22 | PASS | Expected: ['addition'] | Actual: ['addition']
+E23 | PASS | Expected: ['removal'] | Actual: ['removal']
+E24 | FAIL | Expected: ['removal'] | Actual: []
+E25 | FAIL | Expected: ['confirmed', 'missing', 'unclear'] | Actual: ['confirmed', 'missing']
+
+--- METRICS ---
+Total requests: 25
+Exact matches: 3/25
+Exact-match accuracy: 12.00%
+Expected-label coverage: 48.00%
+Unexpected-label case rate: 80.00%
+Contradiction detection: 0/5
+Scope-change accuracy: 3/4
+Evidence spans checked: 26
+Invalid evidence spans: 0
+Evidence-span validity: 100.00%
+=================================================================
+PASSED
+tests/evaluation/test_evaluation.py::test_request_classification[E01] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E02] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E03] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E04] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E05] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E06] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E07] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E08] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E09] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E10] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E11] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E12] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E13] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E14] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E15] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E16] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E17] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E18] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E19] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E20] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E21] PASSED
+tests/evaluation/test_evaluation.py::test_request_classification[E22] PASSED
+tests/evaluation/test_evaluation.py::test_request_classification[E23] PASSED
+tests/evaluation/test_evaluation.py::test_request_classification[E24] FAILED
+tests/evaluation/test_evaluation.py::test_request_classification[E25] FAILED
+tests/evaluation/test_evaluation.py::test_missing_findings_have_no_quotes PASSED
+tests/evaluation/test_evaluation.py::test_fabricated_quote_rejected PASSED
+tests/evaluation/test_evaluation.py::test_missing_quote_discarded PASSED
+tests/evaluation/test_evaluation.py::test_llm_failure_fallback PASSED
+
+=================================== FAILURES ===================================
+_______________________ test_request_classification[E01] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E01: expected=['confirmed'], actual=['confirmed', 'missing']
+E   assert False
+_______________________ test_request_classification[E02] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E02: expected=['confirmed'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E03] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E03: expected=['confirmed'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E04] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E04: expected=['confirmed'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E05] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E05: expected=['confirmed'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E06] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E06: expected=['unclear'], actual=['confirmed', 'missing']
+E   assert False
+_______________________ test_request_classification[E07] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E07: expected=['unclear'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E08] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E08: expected=['unclear'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E09] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E09: expected=['unclear'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E10] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E10: expected=['unclear'], actual=['confirmed', 'missing']
+E   assert False
+_______________________ test_request_classification[E11] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E11: expected=['missing'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E12] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E12: expected=['missing'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E13] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E13: expected=['missing'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E14] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E14: expected=['missing'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E15] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E15: expected=['missing'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E16] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E16: expected=['contradiction'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E17] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E17: expected=['contradiction'], actual=['confirmed', 'missing']
+E   assert False
+_______________________ test_request_classification[E18] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E18: expected=['contradiction'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E19] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E19: expected=['contradiction'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E20] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E20: expected=['contradiction'], actual=['missing', 'unclear']
+E   assert False
+_______________________ test_request_classification[E24] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E24: expected=['removal'], actual=[]
+E   assert False
+_______________________ test_request_classification[E25] _______________________
+tests/evaluation/test_evaluation.py:246: in test_request_classification
+    assert result["passed"], (
+E   AssertionError: E25: expected=['confirmed', 'missing', 'unclear'], actual=['confirmed', 'missing']
+E   assert False
+=========================== short test summary info ============================
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E01]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E02]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E03]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E04]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E05]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E06]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E07]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E08]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E09]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E10]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E11]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E12]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E13]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E14]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E15]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E16]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E17]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E18]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E19]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E20]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E24]
+FAILED tests/evaluation/test_evaluation.py::test_request_classification[E25]
+========================= 22 failed, 9 passed in 0.26s =========================
