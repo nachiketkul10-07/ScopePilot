@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -7,22 +8,41 @@ import {
   FilePlus2,
   GitBranch,
   GitCompare,
+  Loader2,
   Quote,
   RotateCcw,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
+import { api } from '../lib/api';
+import type { RequestSummary } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { SkeletonOverview } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function OverviewPage() {
-  const { activeRequest, requests, loading, error, selectRequest, resetDemoProject } = useWorkspace();
+  const { activeRequest, requests, loading, error, selectRequest, refreshWorkspace, resetDemoProject, pushToast } = useWorkspace();
+  const [deleteTarget, setDeleteTarget] = useState<RequestSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteRequest(deleteTarget.id);
+      const deletedTitle = deleteTarget.title;
+      setDeleteTarget(null);
+      await refreshWorkspace();
+      pushToast('success', `Deleted "${deletedTitle}".`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to delete project.');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   if (loading && !activeRequest) {
-    return (
-      <div className="py-20 text-center text-sm text-ink-muted">
-        Loading ScopePilot workspace...
-      </div>
-    );
+    return <SkeletonOverview />;
   }
 
   if (error) {
@@ -232,11 +252,18 @@ export function OverviewPage() {
           </div>
           <div className="flex flex-col gap-2.5">
             {requests.map((r) => (
-              <button
+              <div
                 key={r.id}
-                type="button"
                 onClick={() => selectRequest(r.id)}
-                className={`text-left p-3.5 rounded-xl border transition-all ${
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    selectRequest(r.id);
+                  }
+                }}
+                className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                   r.id === activeRequest.id
                     ? 'border-teal bg-teal-tint/50'
                     : 'border-line bg-canvas hover:bg-surface'
@@ -244,10 +271,26 @@ export function OverviewPage() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-navy truncate">{r.title}</span>
-                  <StatusBadge
-                    variant={r.latest_version_number ? 'approved' : 'suggested'}
-                    labelOverride={r.latest_version_number ? `v${r.latest_version_number}` : 'Draft'}
-                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <StatusBadge
+                      variant={r.latest_version_number ? 'approved' : 'suggested'}
+                      labelOverride={r.latest_version_number ? `v${r.latest_version_number}` : 'Draft'}
+                    />
+                    {!r.is_demo && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${r.title}`}
+                        title="Delete request"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(r);
+                        }}
+                        className="p-1 rounded-md text-ink-muted hover:text-missing hover:bg-missing-bg transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="text-[11px] text-ink-muted mt-1 flex items-center gap-2 font-mono">
                   <span>{r.profile || 'general'}</span>
@@ -256,11 +299,49 @@ export function OverviewPage() {
                   <span>·</span>
                   <span>{r.counts.open_decisions} open</span>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </div>
       </div>
+
+      {/* Confirm Delete Project Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-navy/50 flex items-center justify-center p-4">
+          <div className="bg-surface border border-line rounded-2xl max-w-md w-full p-6 shadow-elevated flex flex-col gap-4">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-lg bg-missing-bg text-missing-text flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-navy">Delete Request?</h3>
+                <p className="text-xs text-ink-muted">This permanently removes the request and its derived data.</p>
+              </div>
+            </div>
+            <div className="rounded-xl bg-canvas border border-line p-3 text-xs font-semibold text-navy">
+              {deleteTarget.title}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="h-9 px-4 rounded-lg border border-line text-xs font-semibold text-navy hover:bg-canvas"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-missing text-surface text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Delete Permanently</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

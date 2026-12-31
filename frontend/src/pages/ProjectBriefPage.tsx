@@ -14,6 +14,7 @@ import {
 import { api } from '../lib/api';
 import type { BriefData } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function ProjectBriefPage() {
@@ -203,9 +204,7 @@ export function ProjectBriefPage() {
       )}
 
       {loading || !brief ? (
-        <div className="bg-surface border border-line rounded-xl p-10 text-center text-sm text-ink-muted">
-          Building evidence-backed project brief...
-        </div>
+        <SkeletonList rows={4} />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main editable brief sheet */}

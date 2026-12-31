@@ -14,6 +14,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import type { Finding } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 type FilterTab = 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
@@ -146,6 +147,44 @@ export function EvidenceReviewPage() {
     }
   };
 
+  // Keyboard shortcuts: J/K (or ArrowDown/Up) navigate, C confirm, R reject
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || filtered.length === 0) return;
+
+      const key = e.key.toLowerCase();
+      const idx = filtered.findIndex((f) => f.id === selectedId);
+
+      if (key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const next = filtered[idx < filtered.length - 1 ? idx + 1 : 0];
+        if (next) {
+          setSelectedId(next.id);
+          cardRefs.current[next.id]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      } else if (key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prev = filtered[idx > 0 ? idx - 1 : filtered.length - 1];
+        if (prev) {
+          setSelectedId(prev.id);
+          cardRefs.current[prev.id]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      } else if (key === 'c' && selectedFinding && selectedFinding.review_state !== 'confirmed' && !busyId) {
+        e.preventDefault();
+        handleReviewAction(selectedFinding, 'confirm');
+      } else if (key === 'r' && selectedFinding && selectedFinding.review_state !== 'rejected' && !busyId) {
+        e.preventDefault();
+        handleReviewAction(selectedFinding, 'reject');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, selectedId, selectedFinding, busyId]);
+
   // Safe plain-text highlighting of verbatim spans inside immutable client message
   const renderHighlightedSource = () => {
     if (!activeRequest) return null;
@@ -160,18 +199,19 @@ export function EvidenceReviewPage() {
 
     const parts: React.ReactNode[] = [];
     let cursor = 0;
-    const highlightClass =
-      selectedFinding?.contradiction
-        ? 'bg-missing-bg text-missing-text ring-2 ring-missing'
-        : selectedFinding?.status === 'confirmed' || selectedFinding?.review_state === 'confirmed'
-          ? 'bg-confirmed-bg text-confirmed-text ring-2 ring-confirmed'
-          : 'bg-unclear-bg text-unclear-text ring-2 ring-unclear';
 
     spans.forEach((sp, i) => {
       if (sp.start_pos < cursor) return;
       if (sp.start_pos > cursor) {
         parts.push(<span key={`t-${i}`}>{text.slice(cursor, sp.start_pos)}</span>);
       }
+      const highlightClass = selectedFinding?.contradiction
+        ? i % 2 === 0
+          ? 'bg-missing-bg text-missing-text ring-2 ring-missing'
+          : 'bg-unclear-bg text-unclear-text ring-2 ring-unclear'
+        : selectedFinding?.status === 'confirmed' || selectedFinding?.review_state === 'confirmed'
+          ? 'bg-confirmed-bg text-confirmed-text ring-2 ring-confirmed'
+          : 'bg-unclear-bg text-unclear-text ring-2 ring-unclear';
       parts.push(
         <mark key={`m-${i}`} className={`rounded px-1 py-0.5 transition-all ${highlightClass}`}>
           {text.slice(sp.start_pos, sp.end_pos)}
@@ -305,8 +345,26 @@ export function EvidenceReviewPage() {
               </div>
             )}
             {selectedFinding && selectedFinding.contradiction && (
-              <div className="rounded-lg bg-missing-bg border border-missing-border text-missing-text px-3 py-2 text-xs font-medium mt-1">
-                <strong>Contradiction detected:</strong> {selectedFinding.contradiction_note}
+              <div className="rounded-lg bg-missing-bg border border-missing-border text-missing-text px-3 py-2.5 text-xs font-medium mt-1 flex flex-col gap-2">
+                <div>
+                  <strong>Contradiction detected:</strong> {selectedFinding.contradiction_note}
+                </div>
+                {selectedFinding.spans.length >= 2 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <div className="rounded-md bg-surface border border-missing-border p-2">
+                      <span className="font-mono text-[10px] font-bold text-missing-text block mb-0.5">
+                        PASSAGE A
+                      </span>
+                      <span className="font-serif italic text-navy">“{selectedFinding.spans[0].quote}”</span>
+                    </div>
+                    <div className="rounded-md bg-surface border border-unclear-border p-2">
+                      <span className="font-mono text-[10px] font-bold text-unclear-text block mb-0.5">
+                        PASSAGE B
+                      </span>
+                      <span className="font-serif italic text-navy">“{selectedFinding.spans[1].quote}”</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -340,10 +398,17 @@ export function EvidenceReviewPage() {
             ))}
           </div>
 
+          <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-ink-muted">
+            <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface text-navy">J/K</kbd>
+            <span>Navigate</span>
+            <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface text-navy ml-1">C</kbd>
+            <span>Confirm</span>
+            <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface text-navy ml-1">R</kbd>
+            <span>Reject</span>
+          </div>
+
           {loading ? (
-            <div className="bg-surface border border-line rounded-xl p-8 text-center text-sm text-ink-muted">
-              Loading extracted evidence...
-            </div>
+            <SkeletonList rows={4} />
           ) : filtered.length === 0 ? (
             <div className="bg-surface border border-line rounded-xl p-8 text-center text-sm text-ink-muted">
               No findings match this filter.

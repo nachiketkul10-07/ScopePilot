@@ -13,6 +13,7 @@ import {
 import { api } from '../lib/api';
 import type { ScopeChange, ScopeVersion } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 const SAMPLE_FOLLOWUP = 'Please also add home delivery.';
@@ -131,9 +132,7 @@ export function ScopeComparisonPage() {
       </div>
 
       {loading ? (
-        <div className="bg-surface border border-line rounded-xl p-10 text-center text-sm text-ink-muted">
-          Loading approved baseline...
-        </div>
+        <SkeletonList rows={3} />
       ) : !latestBaseline ? (
         <div className="bg-surface border border-line rounded-2xl p-8 text-center max-w-xl mx-auto">
           <Layers className="w-8 h-8 text-teal mx-auto mb-3" />

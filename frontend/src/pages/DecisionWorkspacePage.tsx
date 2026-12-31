@@ -15,6 +15,7 @@ import { api, ApiError } from '../lib/api';
 import type { Decision, DecisionsWorkspace } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { DependencyFlowGraph } from '../components/DependencyFlowGraph';
+import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function DecisionWorkspacePage() {
@@ -108,9 +109,7 @@ export function DecisionWorkspacePage() {
       )}
 
       {loading || !ws ? (
-        <div className="bg-surface border border-line rounded-xl p-10 text-center text-sm text-ink-muted">
-          Evaluating decision dependencies and valid workflows...
-        </div>
+        <SkeletonList rows={4} />
       ) : (
         <>
           {!ws.pack_supported && (

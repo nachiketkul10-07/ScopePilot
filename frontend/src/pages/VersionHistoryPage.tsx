@@ -3,6 +3,7 @@ import { GitCompare, History, Layers, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditEvent, ScopeVersion } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function VersionHistoryPage() {
@@ -82,7 +83,9 @@ export function VersionHistoryPage() {
         </div>
 
         {loading ? (
-          <div className="p-8 text-center text-sm text-ink-muted">Loading version history...</div>
+          <div className="p-5">
+            <SkeletonList rows={3} />
+          </div>
         ) : versions.length === 0 ? (
           <div className="p-8 text-center text-sm text-ink-muted">
             No baselines approved yet. Approve the Project Brief to create Baseline v1.
