@@ -1,3 +1,4 @@
+import { AuthPage } from './pages/AuthPage';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { WorkspaceProvider } from './context/WorkspaceContext';
@@ -22,6 +23,8 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="/register" element={<AuthPage register />} />
         <Route path="/" element={<LandingPage />} />
         <Route
           path="/app/overview"

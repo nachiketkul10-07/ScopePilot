@@ -32,7 +32,15 @@ const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefi
 const ACTIVE_REQ_KEY = 'scopepilot_active_request';
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => {
+    try {
+      return getStoredToken()
+        ? JSON.parse(localStorage.getItem('scopepilot_user') || 'null')
+        : null;
+    } catch {
+      return null;
+    }
+  });
   const [requests, setRequests] = useState<RequestSummary[]>([]);
   const [activeRequestId, setActiveRequestId] = useState<string | null>(
     localStorage.getItem(ACTIVE_REQ_KEY),
@@ -62,15 +70,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const res = await api.demoSession();
       setStoredToken(res.access_token);
       setUser(res.user);
+      localStorage.setItem('scopepilot_user', JSON.stringify(res.user));
       return;
     }
     try {
       await api.listRequests();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        const res = await api.demoSession();
-        setStoredToken(res.access_token);
-        setUser(res.user);
+        setStoredToken(null);
+        localStorage.removeItem('scopepilot_user');
+        localStorage.removeItem(ACTIVE_REQ_KEY);
+        setUser(null);
+        window.location.assign('/login');
+        throw err;
       } else {
         throw err;
       }
@@ -85,13 +97,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const [reqs, audits] = await Promise.all([api.listRequests(), api.listAudit()]);
         setRequests(reqs);
         setAuditEvents(audits);
-
-        if (!user) {
-          // Ensure user label is populated even when reusing stored token
-          const res = await api.demoSession();
-          setStoredToken(res.access_token);
-          setUser(res.user);
-        }
 
         const chosen =
           preferredId && reqs.some((r) => r.id === preferredId)
@@ -109,7 +114,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
       }
     },
-    [activeRequestId, ensureSession, user],
+    [activeRequestId, ensureSession],
   );
 
   useEffect(() => {

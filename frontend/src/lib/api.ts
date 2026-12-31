@@ -78,6 +78,16 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  login: (payload: { email: string; password: string }) =>
+    request<TokenResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  register: (payload: { name: string; email: string; password: string }) =>
+    request<TokenResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   demoSession: () => request<TokenResponse>('/auth/demo', { method: 'POST' }),
   resetDemo: () => request<RequestSummary>('/demo/reset', { method: 'POST' }),
   health: () => request<{ status: string; database: string; llm_configured: boolean }>('/health'),

@@ -19,6 +19,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { setStoredToken } from '../lib/api';
 import { BrandLogo } from './BrandLogo';
 import { GuidedDemoPanel } from './GuidedDemoPanel';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -67,6 +68,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentNav = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
   const counts = activeRequest?.counts;
+  const readKey = `scopepilot_read_${user?.id || 'demo'}`;
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(readKey) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [showActivity, setShowActivity] = useState(false);
+  const unreadCount = auditEvents.filter(ev => !readIds.includes(ev.id)).length;
+  const groupedEvents = auditEvents.reduce((groups, ev) => {
+    const key = `${ev.action}:${ev.summary}`;
+    const existing = groups.find(g => g.key === key);
+    if (existing) existing.count += 1;
+    else groups.push({ key, event: ev, count: 1 });
+    return groups;
+  }, [] as { key: string; event: typeof auditEvents[number]; count: number }[]);
+
+  const markAllRead = () => {
+    const ids = auditEvents.map(ev => ev.id);
+    setReadIds(ids);
+    localStorage.setItem(readKey, JSON.stringify(ids));
+  };
+
+  const logout = () => {
+    setStoredToken(null);
+    localStorage.removeItem('scopepilot_user');
+    localStorage.removeItem('scopepilot_active_request');
+    window.location.assign('/login');
+  };
+
 
   // Live milestone completion state derived directly from backend counts
   const stageDone: Record<string, boolean> = {
@@ -425,6 +457,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <Link to="/login" className="text-xs font-semibold text-teal-dark">Sign in</Link>
+            <button onClick={logout} className="text-xs font-semibold text-navy">Sign out</button>
             {/* Functional filter search */}
             <div className="relative hidden md:block">
               <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -447,7 +481,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="relative w-9 h-9 rounded-lg border border-line bg-surface hover:bg-canvas flex items-center justify-center text-navy transition-colors"
               >
                 <Bell className="w-4 h-4" />
-                {auditEvents.length > 0 && (
+                {unreadCount > 0 && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-teal" />
                 )}
               </button>
@@ -457,7 +491,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="fixed inset-0 z-10" onClick={() => setNotifOpen(false)} />
                   <div className="absolute right-0 mt-2 w-80 bg-surface border border-line rounded-xl shadow-elevated z-20 overflow-hidden">
                     <div className="px-4 py-2.5 border-b border-line flex items-center justify-between">
-                      <span className="text-xs font-semibold text-navy">Recent Activity</span>
+                      <span className="text-xs font-semibold text-navy">Notification Center</span>
                       <Link
                         to="/app/versions"
                         onClick={() => setNotifOpen(false)}
@@ -466,10 +500,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         Full history
                       </Link>
                     </div>
+                    <div className="p-3 border-b border-line space-y-2">
+                      <div className="flex justify-between text-xs">
+                        <span>{unreadCount} unread events</span>
+                        <button onClick={markAllRead} className="text-teal-dark font-semibold">
+                          Mark all read
+                        </button>
+                      </div>
+                      <div className="rounded-lg bg-canvas p-3 text-xs">
+                        <div className="font-semibold text-navy">Needs attention</div>
+                        <Link to="/app/decisions" onClick={() => setNotifOpen(false)}
+                          className="block mt-1 text-teal-dark">
+                          {counts?.open_decisions ?? 0} open decisions
+                        </Link>
+                        <div className="mt-2 text-ink-muted">
+                          Severity: not assessed
+                        </div>
+                        <div className="text-ink-muted">
+                          Confidence: not available
+                        </div>
+                      </div>
+                      <button onClick={() => setShowActivity(v => !v)}
+                        className="text-xs font-semibold text-teal-dark">
+                        {showActivity ? 'Hide routine activity' : 'Show routine activity'}
+                        {' '}({groupedEvents.length})
+                      </button>
+                    </div>
                     <div className="max-h-72 overflow-y-auto divide-y divide-line">
-                      {auditEvents.slice(0, 6).map((ev) => (
+                      {showActivity && groupedEvents.slice(0, 20).map(({ event: ev, count }) => (
                         <div key={ev.id} className="px-4 py-2.5">
-                          <div className="text-xs text-navy font-medium leading-snug">{ev.summary}</div>
+                          <div className="text-xs text-navy font-medium leading-snug">{ev.summary}{count > 1 && <span className="ml-2 text-teal-dark">×{count}</span>}</div>
                           <div className="text-[10px] text-ink-muted mt-1 font-mono">
                             {ev.action} · {new Date(ev.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </div>
