@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useScroll } from 'framer-motion';
+import { motion, useScroll, useSpring } from 'framer-motion';
 import { ArrowRight, ChevronDown, RotateCw } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 
@@ -20,6 +20,7 @@ export function LandingPage() {
     target: storyTrackRef,
     offset: ['start start', 'end end'],
   });
+  const smoothProgress = useSpring(scrollYProgress, { stiffness: 120, damping: 28, mass: 0.3 });
 
   // Only update React state across coarse threshold crossings -> ZERO scroll lag!
   const [phase, setPhase] = useState<'intro' | 'gate' | 'reveal'>('intro');
@@ -52,11 +53,27 @@ export function LandingPage() {
     draggingRef.current = false;
   };
 
+  const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    dragYawRef.current = 0;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col">
+      {/* Soft 2px Oxblood scroll progress hairline at very top edge */}
+      <motion.div
+        aria-hidden="true"
+        className="fixed top-0 inset-x-0 h-[2px] z-[60] origin-left pointer-events-none"
+        style={{
+          scaleX: smoothProgress,
+          background: 'linear-gradient(90deg, #48212d 0%, #642b38 60%, #d9bfa5 100%)',
+        }}
+      />
+
       {/* Ultra-minimal floating header */}
       <header className="fixed top-0 inset-x-0 z-50 h-16 px-5 sm:px-8 flex items-center justify-between pointer-events-none">
-        <Link to="/" className="pointer-events-auto">
+        <Link to="/" onClick={handleLogoClick} className="pointer-events-auto" aria-label="ScopePilot — back to top">
           <BrandLogo />
         </Link>
         <div className="flex items-center gap-2 pointer-events-auto">

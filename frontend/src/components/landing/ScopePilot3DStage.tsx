@@ -1,5 +1,5 @@
 import { Component, type MutableRefObject, type ReactNode, useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 export interface Scope3DProps {
@@ -437,6 +437,17 @@ function HumanFigure({
   );
 }
 
+function ResponsiveCamera() {
+  const { camera, size } = useThree();
+  useEffect(() => {
+    const targetZ = size.width < 640 ? 10.6 : size.width < 1024 ? 8.8 : 7.6;
+    const targetY = size.width < 640 ? 1.65 : 1.52;
+    camera.position.set(0.1, targetY, targetZ);
+    camera.updateProjectionMatrix();
+  }, [camera, size.width]);
+  return null;
+}
+
 function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOption }: Scope3DProps) {
   const worldRef = useRef<THREE.Group>(null);
   const guideGroupRef = useRef<THREE.Group>(null);
@@ -525,14 +536,14 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     guideMoodRef.current = 'confident';
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
 
-    // Gentle camera orbit + tactile drag rotation
+    // Gentle weighted camera orbit + silky damped 360° drag rotation
     if (worldRef.current) {
       const targetY = lerp(-0.08, 0.08, p) + dragYawRef.current + state.pointer.x * 0.07;
       const targetZ = lerp(0.25, -1.65, reveal);
       const targetPosY = lerp(-1.22, -1.55, reveal);
-      worldRef.current.rotation.y = THREE.MathUtils.damp(worldRef.current.rotation.y, targetY, 4.5, dt);
-      worldRef.current.position.z = THREE.MathUtils.damp(worldRef.current.position.z, targetZ, 4, dt);
-      worldRef.current.position.y = THREE.MathUtils.damp(worldRef.current.position.y, targetPosY, 4, dt);
+      worldRef.current.rotation.y = THREE.MathUtils.damp(worldRef.current.rotation.y, targetY, 2.8, dt);
+      worldRef.current.position.z = THREE.MathUtils.damp(worldRef.current.position.z, targetZ, 3.2, dt);
+      worldRef.current.position.y = THREE.MathUtils.damp(worldRef.current.position.y, targetPosY, 3.2, dt);
     }
 
     // Sam stays completely hidden until he walks in (never visible early during 360° drag!)
@@ -694,6 +705,7 @@ export function ScopePilot3DStage(props: Scope3DProps) {
     >
       <div className="w-full h-full" aria-hidden="true">
         <Canvas dpr={[1, 1.5]} camera={{ position: [0.1, 1.52, 7.6], fov: 40 }} gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}>
+          <ResponsiveCamera />
           <FastStudioWorld {...props} />
         </Canvas>
       </div>
