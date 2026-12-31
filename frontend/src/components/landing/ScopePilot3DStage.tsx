@@ -12,6 +12,8 @@ export interface Scope3DProps {
   decisionOption: 'on_submit' | 'after_approval';
 }
 
+type CharacterMood = 'confused' | 'listening' | 'confident' | 'celebrating';
+
 class CanvasErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
   { hasError: boolean }
@@ -194,7 +196,7 @@ function makeCardTex(opts: {
   return tex;
 }
 
-/** Lightweight, expressive, larger 3D human figure (zero lag, zero robots!) */
+/** Detailed, expressive, articulated 3D human figure — smooth damped mood transitions, zero lag! */
 function HumanFigure({
   jacket,
   inner = '#FFFFFF',
@@ -208,6 +210,7 @@ function HumanFigure({
   rotationY = 0,
   moodRef,
   walkRef,
+  lookYawRef,
   bubbleTex,
   bubbleRef,
   bubbleOffset = [0, 2.52, 0.22],
@@ -224,8 +227,9 @@ function HumanFigure({
   isGuide?: boolean;
   position: [number, number, number];
   rotationY?: number;
-  moodRef: MutableRefObject<'confused' | 'listening' | 'confident'>;
+  moodRef: MutableRefObject<CharacterMood>;
   walkRef?: MutableRefObject<number>;
+  lookYawRef?: MutableRefObject<number>;
   bubbleTex?: THREE.CanvasTexture;
   bubbleRef?: MutableRefObject<THREE.Mesh | null>;
   bubbleOffset?: [number, number, number];
@@ -235,49 +239,157 @@ function HumanFigure({
   const rootRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
   const armRRef = useRef<THREE.Group>(null);
+  const forearmRRef = useRef<THREE.Group>(null);
   const armLRef = useRef<THREE.Group>(null);
+  const forearmLRef = useRef<THREE.Group>(null);
   const legLRef = useRef<THREE.Group>(null);
   const legRRef = useRef<THREE.Group>(null);
   const browLRef = useRef<THREE.Mesh>(null);
   const browRRef = useRef<THREE.Mesh>(null);
   const mouthRef = useRef<THREE.Mesh>(null);
+  const eyeLRef = useRef<THREE.Group>(null);
+  const eyeRRef = useRef<THREE.Group>(null);
+  const cheekLRef = useRef<THREE.MeshBasicMaterial>(null);
+  const cheekRRef = useRef<THREE.MeshBasicMaterial>(null);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     const mood = moodRef.current;
     const walk = walkRef?.current ?? 0;
+    const lookYaw = lookYawRef?.current ?? 0;
 
+    // Smooth periodic blink
+    const blinkCycle = (t + phase * 1.3) % 4.4;
+    const eyeScaleY = blinkCycle > 4.24 ? 0.14 : 1;
+    if (eyeLRef.current && eyeRRef.current) {
+      eyeLRef.current.scale.y = THREE.MathUtils.damp(eyeLRef.current.scale.y, eyeScaleY, 24, dt);
+      eyeRRef.current.scale.y = THREE.MathUtils.damp(eyeRRef.current.scale.y, eyeScaleY, 24, dt);
+    }
+
+    // Body breathing / walking / natural celebration hop
     if (rootRef.current) {
-      rootRef.current.position.y = position[1] + Math.sin(t * 2.1 + phase) * 0.02 + Math.abs(Math.sin(walk)) * 0.04;
-    }
-    if (headRef.current) {
-      headRef.current.rotation.y =
-        mood === 'confused' ? Math.sin(t * 1.5 + phase) * 0.16 : Math.sin(t * 1.0 + phase) * 0.07;
-      headRef.current.rotation.x = mood === 'confused' ? 0.06 : 0;
-    }
-    if (browLRef.current && browRRef.current) {
-      browLRef.current.rotation.z = mood === 'confused' ? -0.25 : mood === 'confident' ? 0.09 : 0;
-      browRRef.current.rotation.z = mood === 'confused' ? 0.25 : mood === 'confident' ? -0.09 : 0;
-    }
-    if (mouthRef.current) {
-      mouthRef.current.rotation.z = mood === 'confident' ? 0 : Math.PI;
-      mouthRef.current.position.y = mood === 'confident' ? -0.07 : -0.088;
-    }
-    if (armRRef.current && armLRef.current) {
-      if (isGuide) {
-        armLRef.current.rotation.x = -0.5;
-        armRRef.current.rotation.x = walk > 0.05 ? -Math.sin(walk) * 0.25 : -0.85 + Math.sin(t * 2.2) * 0.1;
-      } else if (mood === 'confused') {
-        armRRef.current.rotation.x = -1.15 + Math.sin(t * 2.4 + phase) * 0.1;
-        armLRef.current.rotation.x = -0.35;
-      } else if (mood === 'confident') {
-        armRRef.current.rotation.x = -0.65 + Math.sin(t * 1.8 + phase) * 0.08;
-        armLRef.current.rotation.x = -0.15;
-      } else {
-        armRRef.current.rotation.x = -0.28;
-        armLRef.current.rotation.x = -0.18;
+      let targetY = position[1] + Math.sin(t * 2.0 + phase) * 0.018;
+      if (walk > 0.05) {
+        targetY += Math.abs(Math.sin(walk)) * 0.035;
+      } else if (mood === 'celebrating') {
+        targetY += Math.abs(Math.sin(t * 3.8 + phase)) * 0.09;
       }
+      rootRef.current.position.y = THREE.MathUtils.damp(rootRef.current.position.y, targetY, 8, dt);
     }
+
+    // Head tilts & reactions
+    if (headRef.current) {
+      let hRotY = lookYaw + Math.sin(t * 1.0 + phase) * 0.05;
+      let hRotX = 0;
+      let hRotZ = 0;
+
+      if (mood === 'confused') {
+        hRotY += Math.sin(t * 1.5 + phase) * 0.15;
+        hRotX = 0.07;
+        hRotZ = Math.sin(t * 1.2 + phase) * 0.05;
+      } else if (mood === 'listening') {
+        hRotX = Math.sin(t * 2.1 + phase) * 0.04;
+      } else if (mood === 'celebrating') {
+        hRotX = -0.06 + Math.sin(t * 3.8 + phase) * 0.05;
+        hRotZ = Math.sin(t * 2.6 + phase) * 0.07;
+      }
+
+      headRef.current.rotation.y = THREE.MathUtils.damp(headRef.current.rotation.y, hRotY, 5, dt);
+      headRef.current.rotation.x = THREE.MathUtils.damp(headRef.current.rotation.x, hRotX, 5, dt);
+      headRef.current.rotation.z = THREE.MathUtils.damp(headRef.current.rotation.z, hRotZ, 5, dt);
+    }
+
+    // Eyebrows convey emotion clearly
+    if (browLRef.current && browRRef.current) {
+      const browRot =
+        mood === 'confused' ? -0.28 : mood === 'celebrating' ? 0.14 : mood === 'confident' ? 0.08 : 0;
+      const browY =
+        mood === 'confused' ? 0.064 : mood === 'celebrating' ? 0.082 : mood === 'confident' ? 0.075 : 0.07;
+      browLRef.current.rotation.z = THREE.MathUtils.damp(browLRef.current.rotation.z, browRot, 6, dt);
+      browRRef.current.rotation.z = THREE.MathUtils.damp(browRRef.current.rotation.z, -browRot, 6, dt);
+      browLRef.current.position.y = THREE.MathUtils.damp(browLRef.current.position.y, browY, 6, dt);
+      browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 6, dt);
+    }
+
+    // Dynamic mouth shape & position:
+    // torusGeometry(arc=Math.PI) draws upper arc (frown ⌢) at z=0 and smile (◡) at z=Math.PI!
+    if (mouthRef.current) {
+      const targetRot = mood === 'confused' ? 0 : Math.PI;
+      const targetY = mood === 'confused' ? -0.095 : mood === 'celebrating' ? -0.064 : -0.068;
+      const targetSX = mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
+      const targetSY = mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
+      mouthRef.current.rotation.z = THREE.MathUtils.damp(mouthRef.current.rotation.z, targetRot, 7, dt);
+      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, 7, dt);
+      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, 7, dt);
+      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, 7, dt);
+    }
+
+    // Rosy cheek warmth rises gently when happy / celebrating
+    const targetCheek = mood === 'celebrating' ? 0.42 : mood === 'confident' ? 0.28 : 0.16;
+    if (cheekLRef.current && cheekRRef.current) {
+      cheekLRef.current.opacity = THREE.MathUtils.damp(cheekLRef.current.opacity, targetCheek, 4, dt);
+      cheekRRef.current.opacity = THREE.MathUtils.damp(cheekRRef.current.opacity, targetCheek, 4, dt);
+    }
+
+    // Articulated upper + forearm gestures
+    if (armRRef.current && forearmRRef.current && armLRef.current && forearmLRef.current) {
+      let rShoulderX = -0.22;
+      let rShoulderZ = -0.1;
+      let rElbowX = -0.25;
+      let lShoulderX = -0.15;
+      let lShoulderZ = 0.1;
+      let lElbowX = -0.2;
+
+      if (walk > 0.05) {
+        rShoulderX = -Math.sin(walk) * 0.28;
+        lShoulderX = Math.sin(walk) * 0.28;
+        rElbowX = -0.28;
+        lElbowX = -0.45;
+      } else if (mood === 'celebrating') {
+        // Coordinated, calm joyful raised arms & gentle waves
+        const wave = Math.sin(t * 4.2 + phase) * 0.18;
+        rShoulderX = -2.45;
+        rShoulderZ = -0.42 + wave;
+        rElbowX = -0.25;
+        lShoulderX = isGuide ? -0.58 : -2.35;
+        lShoulderZ = isGuide ? 0.16 : 0.42 - wave;
+        lElbowX = isGuide ? -0.5 : -0.25;
+      } else if (isGuide) {
+        // Cool relaxed posture: left palm holds tablet steady, right hand gestures smoothly up at the projection
+        lShoulderX = -0.62;
+        lShoulderZ = 0.08;
+        lElbowX = -0.92;
+        rShoulderX = -1.25 + Math.sin(t * 2.0) * 0.1;
+        rShoulderZ = -0.26;
+        rElbowX = -0.58 + Math.sin(t * 2.0) * 0.12;
+      } else if (mood === 'confused') {
+        if (style === 'bob') {
+          rShoulderX = -0.95;
+          rShoulderZ = -0.22;
+          rElbowX = -1.25 + Math.sin(t * 2.1) * 0.06;
+        } else {
+          rShoulderX = -0.55 + Math.sin(t * 2.0 + phase) * 0.08;
+          rShoulderZ = -0.24;
+          rElbowX = -0.68;
+          lShoulderX = -0.42;
+          lShoulderZ = 0.2;
+          lElbowX = -0.55;
+        }
+      } else if (mood === 'confident') {
+        rShoulderX = -0.68 + Math.sin(t * 1.8 + phase) * 0.06;
+        rShoulderZ = -0.18;
+        rElbowX = -0.6;
+      }
+
+      armRRef.current.rotation.x = THREE.MathUtils.damp(armRRef.current.rotation.x, rShoulderX, 5.5, dt);
+      armRRef.current.rotation.z = THREE.MathUtils.damp(armRRef.current.rotation.z, rShoulderZ, 5.5, dt);
+      forearmRRef.current.rotation.x = THREE.MathUtils.damp(forearmRRef.current.rotation.x, rElbowX, 5.5, dt);
+      armLRef.current.rotation.x = THREE.MathUtils.damp(armLRef.current.rotation.x, lShoulderX, 5.5, dt);
+      armLRef.current.rotation.z = THREE.MathUtils.damp(armLRef.current.rotation.z, lShoulderZ, 5.5, dt);
+      forearmLRef.current.rotation.x = THREE.MathUtils.damp(forearmLRef.current.rotation.x, lElbowX, 5.5, dt);
+    }
+
     if (legLRef.current && legRRef.current) {
       legLRef.current.rotation.x = Math.sin(walk) * 0.36;
       legRRef.current.rotation.x = -Math.sin(walk) * 0.36;
@@ -286,122 +398,223 @@ function HumanFigure({
 
   return (
     <group ref={rootRef} position={position} rotation={[0, rotationY, 0]} scale={[1.18, 1.18, 1.18]}>
-      {/* Legs + crisp sneakers */}
-      <group ref={legLRef} position={[-0.11, 0.78, 0]}>
+      {/* Tailored Legs + White Sneakers with Dark Sole */}
+      <group ref={legLRef} position={[-0.105, 0.78, 0]}>
         <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.08, 0.064, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.7} />
+          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
+          <meshStandardMaterial color={pants} roughness={0.72} />
         </mesh>
         <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.14, 0.085, 0.24]} />
-          <meshStandardMaterial color="#FFFFFF" roughness={0.45} />
+          <boxGeometry args={[0.135, 0.078, 0.24]} />
+          <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
+        </mesh>
+        <mesh position={[0, -0.748, 0.055]}>
+          <boxGeometry args={[0.14, 0.022, 0.245]} />
+          <meshStandardMaterial color="#292326" roughness={0.55} />
         </mesh>
       </group>
-      <group ref={legRRef} position={[0.11, 0.78, 0]}>
+      <group ref={legRRef} position={[0.105, 0.78, 0]}>
         <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.08, 0.064, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.7} />
+          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
+          <meshStandardMaterial color={pants} roughness={0.72} />
         </mesh>
         <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.14, 0.085, 0.24]} />
-          <meshStandardMaterial color="#FFFFFF" roughness={0.45} />
+          <boxGeometry args={[0.135, 0.078, 0.24]} />
+          <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
+        </mesh>
+        <mesh position={[0, -0.748, 0.055]}>
+          <boxGeometry args={[0.14, 0.022, 0.245]} />
+          <meshStandardMaterial color="#292326" roughness={0.55} />
         </mesh>
       </group>
 
-      {/* Torso + clean inner shirt */}
-      <mesh position={[0, 1.18, 0]}>
-        <cylinderGeometry args={[0.25, 0.2, 0.58, 14]} />
-        <meshStandardMaterial color={jacket} roughness={0.55} />
+      {/* Waist & Belt Detail */}
+      <mesh position={[0, 0.85, 0]}>
+        <cylinderGeometry args={[0.2, 0.185, 0.16, 14]} />
+        <meshStandardMaterial color={pants} roughness={0.7} />
       </mesh>
-      <mesh position={[0, 1.19, 0.19]}>
-        <boxGeometry args={[0.15, 0.52, 0.06]} />
+      <mesh position={[0, 0.915, 0]}>
+        <cylinderGeometry args={[0.204, 0.204, 0.036, 14]} />
+        <meshStandardMaterial color="#292326" roughness={0.45} />
+      </mesh>
+
+      {/* Tailored Jacket Torso + Open Lapels + Crisp Inner Shirt */}
+      <mesh position={[0, 1.19, 0]}>
+        <cylinderGeometry args={[0.242, 0.198, 0.56, 14]} />
+        <meshStandardMaterial color={jacket} roughness={0.56} />
+      </mesh>
+      <mesh position={[0, 1.2, 0.185]}>
+        <boxGeometry args={[0.145, 0.52, 0.055]} />
         <meshStandardMaterial color={inner} roughness={0.6} />
       </mesh>
-      <mesh position={[0, 1.44, 0]} scale={[1.14, 0.45, 0.72]}>
-        <sphereGeometry args={[0.23, 14, 10]} />
-        <meshStandardMaterial color={jacket} roughness={0.55} />
+      <mesh position={[-0.088, 1.37, 0.198]} rotation={[0.14, 0, -0.18]}>
+        <boxGeometry args={[0.048, 0.22, 0.03]} />
+        <meshStandardMaterial color={jacket} roughness={0.5} />
+      </mesh>
+      <mesh position={[0.088, 1.37, 0.198]} rotation={[0.14, 0, 0.18]}>
+        <boxGeometry args={[0.048, 0.22, 0.03]} />
+        <meshStandardMaterial color={jacket} roughness={0.5} />
+      </mesh>
+      {/* Shoulders */}
+      <mesh position={[0, 1.44, 0]} scale={[1.15, 0.46, 0.72]}>
+        <sphereGeometry args={[0.225, 14, 10]} />
+        <meshStandardMaterial color={jacket} roughness={0.56} />
       </mesh>
 
-      {/* Arms */}
-      <group ref={armLRef} position={[-0.28, 1.42, 0]}>
-        <mesh position={[0, -0.24, 0]}>
-          <cylinderGeometry args={[0.064, 0.052, 0.48, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.55} />
+      {/* Articulated Left Arm (smooth rounded shoulder cap!) */}
+      <group ref={armLRef} position={[-0.24, 1.4, 0]}>
+        <mesh position={[0, 0, 0]}>
+          <sphereGeometry args={[0.068, 10, 10]} />
+          <meshStandardMaterial color={jacket} roughness={0.56} />
         </mesh>
-        <mesh position={[0, -0.5, 0]}>
-          <sphereGeometry args={[0.056, 10, 10]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
+        <mesh position={[0, -0.15, 0]}>
+          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
+          <meshStandardMaterial color={jacket} roughness={0.56} />
         </mesh>
-        {isGuide && (
-          <group position={[0.04, -0.44, 0.22]} rotation={[-0.5, 0.15, 0]}>
-            <mesh>
-              <boxGeometry args={[0.3, 0.2, 0.025]} />
-              <meshStandardMaterial color="#292326" roughness={0.35} />
-            </mesh>
-            <mesh position={[0, 0, 0.015]}>
-              <planeGeometry args={[0.26, 0.16]} />
-              <meshStandardMaterial color="#642B38" emissive="#642B38" emissiveIntensity={0.6} />
-            </mesh>
-          </group>
-        )}
-      </group>
-      <group ref={armRRef} position={[0.28, 1.42, 0]}>
-        <mesh position={[0, -0.24, 0]}>
-          <cylinderGeometry args={[0.064, 0.052, 0.48, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.55} />
-        </mesh>
-        <mesh position={[0, -0.5, 0]}>
-          <sphereGeometry args={[0.056, 10, 10]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
-        </mesh>
+        <group ref={forearmLRef} position={[0, -0.29, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
+            <meshStandardMaterial color={jacket} roughness={0.56} />
+          </mesh>
+          <mesh position={[0, -0.27, 0]}>
+            <sphereGeometry args={[0.052, 10, 10]} />
+            <meshStandardMaterial color={skin} roughness={0.48} />
+          </mesh>
+          {isGuide && (
+            <group position={[0.04, -0.27, 0.11]} rotation={[-1.08, 0.1, 0]}>
+              <mesh>
+                <boxGeometry args={[0.32, 0.22, 0.024]} />
+                <meshStandardMaterial color="#292326" roughness={0.35} />
+              </mesh>
+              <mesh position={[0, 0, 0.014]}>
+                <planeGeometry args={[0.28, 0.18]} />
+                <meshStandardMaterial color="#873F4C" emissive="#873F4C" emissiveIntensity={0.85} />
+              </mesh>
+            </group>
+          )}
+        </group>
       </group>
 
-      {/* Neck & Head */}
+      {/* Articulated Right Arm (smooth rounded shoulder cap!) + Champagne Watch on Sam */}
+      <group ref={armRRef} position={[0.24, 1.4, 0]}>
+        <mesh position={[0, 0, 0]}>
+          <sphereGeometry args={[0.068, 10, 10]} />
+          <meshStandardMaterial color={jacket} roughness={0.56} />
+        </mesh>
+        <mesh position={[0, -0.15, 0]}>
+          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
+          <meshStandardMaterial color={jacket} roughness={0.56} />
+        </mesh>
+        <group ref={forearmRRef} position={[0, -0.29, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
+            <meshStandardMaterial color={jacket} roughness={0.56} />
+          </mesh>
+          {isGuide && (
+            <mesh position={[0, -0.22, 0]}>
+              <cylinderGeometry args={[0.048, 0.048, 0.028, 10]} />
+              <meshStandardMaterial color="#D9BFA5" metalness={0.55} roughness={0.3} />
+            </mesh>
+          )}
+          <mesh position={[0, -0.27, 0]}>
+            <sphereGeometry args={[0.052, 10, 10]} />
+            <meshStandardMaterial color={skin} roughness={0.48} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Sculpted Neck */}
       <mesh position={[0, 1.54, 0]}>
-        <cylinderGeometry args={[0.062, 0.072, 0.15, 10]} />
+        <cylinderGeometry args={[0.058, 0.068, 0.15, 10]} />
         <meshStandardMaterial color={skin} roughness={0.5} />
       </mesh>
+
+      {/* Detailed Sculpted Head */}
       <group ref={headRef} position={[0, 1.77, 0]}>
-        <mesh scale={[0.94, 1.03, 0.96]}>
-          <sphereGeometry args={[0.21, 16, 14]} />
-          <meshStandardMaterial color={skin} roughness={0.48} />
+        <mesh scale={[0.93, 1.04, 0.96]}>
+          <sphereGeometry args={[0.205, 18, 16]} />
+          <meshStandardMaterial color={skin} roughness={0.46} />
         </mesh>
-        {/* Hairstyles */}
+        {/* Ears */}
+        <mesh position={[-0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
+          <sphereGeometry args={[0.048, 8, 8]} />
+          <meshStandardMaterial color={skin} roughness={0.5} />
+        </mesh>
+        <mesh position={[0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
+          <sphereGeometry args={[0.048, 8, 8]} />
+          <meshStandardMaterial color={skin} roughness={0.5} />
+        </mesh>
+        {/* Subtle nose */}
+        <mesh position={[0, -0.014, 0.195]} scale={[0.58, 0.95, 0.62]}>
+          <sphereGeometry args={[0.025, 8, 8]} />
+          <meshStandardMaterial color={skin} roughness={0.5} />
+        </mesh>
+
+        {/* Distinct Tailored Hairstyles */}
         <mesh position={[0, 0.075, -0.02]}>
-          <sphereGeometry args={[0.22, 16, 12, 0, Math.PI * 2, 0, style === 'bob' ? Math.PI * 0.58 : Math.PI * 0.5]} />
-          <meshStandardMaterial color={hair} roughness={0.68} />
+          <sphereGeometry args={[0.214, 18, 12, 0, Math.PI * 2, 0, style === 'bob' ? Math.PI * 0.58 : Math.PI * 0.5]} />
+          <meshStandardMaterial color={hair} roughness={0.65} />
         </mesh>
         {style === 'bob' && (
           <>
-            <mesh position={[-0.17, -0.06, -0.03]}>
+            <mesh position={[-0.168, -0.055, -0.03]}>
               <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.68} />
+              <meshStandardMaterial color={hair} roughness={0.65} />
             </mesh>
-            <mesh position={[0.17, -0.06, -0.03]}>
+            <mesh position={[0.168, -0.055, -0.03]}>
               <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.68} />
+              <meshStandardMaterial color={hair} roughness={0.65} />
             </mesh>
           </>
         )}
-        {/* Eyes */}
-        {[-0.068, 0.068].map((ex) => (
-          <mesh key={ex} position={[ex, 0.015, 0.19]}>
-            <sphereGeometry args={[0.022, 8, 8]} />
-            <meshStandardMaterial color="#292326" />
+        {(style === 'swept' || style === 'guide') && (
+          <mesh position={[style === 'guide' ? -0.02 : 0.03, 0.185, 0.09]} rotation={[0.22, 0, style === 'guide' ? 0.2 : -0.22]} scale={[1.3, 0.52, 0.68]}>
+            <sphereGeometry args={[0.09, 10, 8]} />
+            <meshStandardMaterial color={hair} roughness={0.62} />
           </mesh>
+        )}
+
+        {/* Eyes with white sclera, pupil & specular catchlight + smooth blinking */}
+        {[-0.068, 0.068].map((ex, i) => (
+          <group key={ex} ref={i === 0 ? eyeLRef : eyeRRef} position={[ex, 0.018, 0.182]}>
+            <mesh scale={[1.05, 1.0, 0.45]}>
+              <sphereGeometry args={[0.03, 8, 8]} />
+              <meshBasicMaterial color="#FCFAF7" />
+            </mesh>
+            <mesh position={[0, 0, 0.012]}>
+              <sphereGeometry args={[0.018, 8, 8]} />
+              <meshStandardMaterial color="#292326" roughness={0.2} />
+            </mesh>
+            <mesh position={[0.006, 0.006, 0.026]}>
+              <sphereGeometry args={[0.005, 6, 6]} />
+              <meshBasicMaterial color="#FFFFFF" />
+            </mesh>
+          </group>
         ))}
-        {/* Eyebrows */}
-        <mesh ref={browLRef} position={[-0.068, 0.068, 0.19]}>
+
+        {/* Expressive Eyebrows */}
+        <mesh ref={browLRef} position={[-0.068, 0.07, 0.19]}>
           <boxGeometry args={[0.052, 0.012, 0.012]} />
           <meshStandardMaterial color={hair} />
         </mesh>
-        <mesh ref={browRRef} position={[0.068, 0.068, 0.19]}>
+        <mesh ref={browRRef} position={[0.068, 0.07, 0.19]}>
           <boxGeometry args={[0.052, 0.012, 0.012]} />
           <meshStandardMaterial color={hair} />
         </mesh>
-        {/* Glasses */}
+
+        {/* Warm Rosy Cheeks (intensify on celebration!) */}
+        <mesh position={[-0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
+          <sphereGeometry args={[0.032, 8, 8]} />
+          <meshBasicMaterial ref={cheekLRef} color="#E08B8A" transparent opacity={0.16} />
+        </mesh>
+        <mesh position={[0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
+          <sphereGeometry args={[0.032, 8, 8]} />
+          <meshBasicMaterial ref={cheekRRef} color="#E08B8A" transparent opacity={0.16} />
+        </mesh>
+
+        {/* Thin stylish glasses on Rohan */}
         {glasses && (
-          <group position={[0, 0.015, 0.205]}>
+          <group position={[0, 0.018, 0.205]}>
             <mesh position={[-0.068, 0, 0]}>
               <torusGeometry args={[0.045, 0.007, 6, 16]} />
               <meshStandardMaterial color="#292326" metalness={0.5} />
@@ -410,16 +623,21 @@ function HumanFigure({
               <torusGeometry args={[0.045, 0.007, 6, 16]} />
               <meshStandardMaterial color="#292326" metalness={0.5} />
             </mesh>
+            <mesh position={[0, 0.002, 0]}>
+              <boxGeometry args={[0.044, 0.007, 0.008]} />
+              <meshStandardMaterial color="#292326" />
+            </mesh>
           </group>
         )}
-        {/* Mouth */}
-        <mesh ref={mouthRef} position={[0, -0.075, 0.188]}>
-          <torusGeometry args={[0.036, 0.0085, 6, 12, Math.PI]} />
+
+        {/* Dynamic Mouth (initialized as subtle smile at z=Math.PI) */}
+        <mesh ref={mouthRef} position={[0, -0.068, 0.19]} rotation={[0, 0, Math.PI]}>
+          <torusGeometry args={[0.036, 0.0085, 6, 14, Math.PI]} />
           <meshStandardMaterial color="#8A5240" />
         </mesh>
       </group>
 
-      {/* Short, crystal-clear thought/speech bubble above head (staggered so zero overlap!) */}
+      {/* Staggered short thought/speech bubble above head */}
       {bubbleTex && bubbleRef && (
         <mesh
           ref={(el) => {
@@ -433,6 +651,51 @@ function HumanFigure({
           <meshBasicMaterial map={bubbleTex} transparent depthTest={false} />
         </mesh>
       )}
+    </group>
+  );
+}
+
+/** Lightweight floating celebration sparkles (only 10 tiny meshes -> zero lag!) */
+function CelebrationSparkles({ activeRef }: { activeRef: MutableRefObject<number> }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const specks = useMemo(
+    () =>
+      [
+        [-2.2, 2.8, 0.2, '#D9BFA5'],
+        [-1.3, 3.2, -0.1, '#642B38'],
+        [-0.4, 3.4, 0.3, '#28734E'],
+        [0.6, 3.1, -0.2, '#D9BFA5'],
+        [1.5, 3.3, 0.2, '#873F4C'],
+        [2.3, 2.9, 0.1, '#28734E'],
+        [-1.8, 2.3, 0.4, '#873F4C'],
+        [0.1, 2.6, 0.4, '#D9BFA5'],
+        [1.9, 2.4, -0.1, '#642B38'],
+        [-0.8, 2.5, -0.3, '#B77932'],
+      ] as [number, number, number, string][],
+    [],
+  );
+
+  useFrame((state) => {
+    if (!groupRef.current) return;
+    const vis = activeRef.current;
+    groupRef.current.visible = vis > 0.04;
+    if (!groupRef.current.visible) return;
+    const t = state.clock.elapsedTime;
+    groupRef.current.children.forEach((child, i) => {
+      child.position.y = specks[i][1] + Math.sin(t * 2.2 + i * 1.1) * 0.22;
+      child.rotation.z = t * 1.2 + i;
+      child.scale.setScalar(vis * (0.85 + Math.sin(t * 3 + i) * 0.2));
+    });
+  });
+
+  return (
+    <group ref={groupRef} visible={false}>
+      {specks.map(([x, y, z, color], i) => (
+        <mesh key={i} position={[x, y, z]}>
+          <octahedronGeometry args={[0.07, 0]} />
+          <meshBasicMaterial color={color} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -452,15 +715,20 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   const worldRef = useRef<THREE.Group>(null);
   const guideGroupRef = useRef<THREE.Group>(null);
   const boardRef = useRef<THREE.Group>(null);
+  const mayaGroupRef = useRef<THREE.Group>(null);
+  const rohanGroupRef = useRef<THREE.Group>(null);
+  const kabirGroupRef = useRef<THREE.Group>(null);
   const gateRef = useRef<THREE.Group>(null);
   const safeRef = useRef<THREE.Group>(null);
   const holdRef = useRef<THREE.Group>(null);
   const v1Ref = useRef<THREE.Group>(null);
   const v2Ref = useRef<THREE.Group>(null);
 
-  const moodRef = useRef<'confused' | 'listening' | 'confident'>('confused');
-  const guideMoodRef = useRef<'confused' | 'listening' | 'confident'>('confident');
+  const moodRef = useRef<CharacterMood>('confused');
+  const guideMoodRef = useRef<CharacterMood>('confident');
   const walkRef = useRef(0);
+  const lookYawRef = useRef(0);
+  const celebrateVisRef = useRef(0);
 
   const bMayaRef = useRef<THREE.Mesh | null>(null);
   const bRohanRef = useRef<THREE.Mesh | null>(null);
@@ -525,15 +793,35 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     const dt = Math.min(delta, 0.05);
     const p = clamp01(progressRef.current);
 
-    const guideEnter = smoothstep(0.16, 0.34, p);
-    const evidencePhase = smoothstep(0.36, 0.56, p);
-    const gatePhase = smoothstep(0.56, 0.78, p);
-    const v1Phase = smoothstep(0.76, 0.88, p);
-    const v2Phase = smoothstep(0.83, 0.92, p);
-    const reveal = smoothstep(0.9, 1.0, p);
+    // Mutually exclusive, non-merging scene timeline with clean breathing room gaps:
+    // 0.00-0.16 Confusion | 0.18-0.32 Sam enters | 0.35-0.50 Evidence | 0.53-0.67 Gate | 0.70-0.81 v1/v2 | 0.83-0.91 Celebration | 0.93-1.00 Logo
+    const guideEnter = smoothstep(0.18, 0.30, p);
+    const evIn = smoothstep(0.35, 0.40, p);
+    const evOut = smoothstep(0.47, 0.51, p);
+    const gateIn = smoothstep(0.53, 0.57, p);
+    const gateOut = smoothstep(0.65, 0.68, p);
+    const v1In = smoothstep(0.70, 0.74, p);
+    const v2In = smoothstep(0.73, 0.76, p);
+    const vOut = smoothstep(0.79, 0.82, p);
+    const reveal = smoothstep(0.93, 1.0, p);
 
-    moodRef.current = p < 0.24 ? 'confused' : p < 0.74 ? 'listening' : 'confident';
-    guideMoodRef.current = 'confident';
+    // Emotion arc: expressions flip at the EXACT moment Sam says "Relax. Drop it here." (p === 0.24)!
+    const samSpeaksAt = 0.24;
+    if (p < samSpeaksAt) {
+      moodRef.current = 'confused';
+      lookYawRef.current = 0;
+    } else if (p < 0.52) {
+      moodRef.current = 'listening';
+      lookYawRef.current = 0.24;
+    } else if (p < 0.82) {
+      moodRef.current = decisionResolved && p < 0.68 ? 'celebrating' : 'confident';
+      lookYawRef.current = p < 0.66 ? 0.1 : 0;
+    } else {
+      moodRef.current = 'celebrating';
+      lookYawRef.current = 0;
+    }
+    guideMoodRef.current = p >= 0.82 || (p >= 0.52 && decisionResolved && p < 0.68) ? 'celebrating' : 'confident';
+    celebrateVisRef.current = smoothstep(0.83, 0.86, p) * (1 - smoothstep(0.91, 0.94, p));
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
 
     // Gentle weighted camera orbit + silky damped 360° drag rotation
@@ -553,52 +841,69 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       guideGroupRef.current.rotation.y = THREE.MathUtils.damp(guideGroupRef.current.rotation.y, lerp(-0.9, -0.4, guideEnter), 5, dt);
     }
 
-    // Crisp short bubbles — one clean beat at a time
-    const b1 = smoothstep(0.0, 0.05, p) * (1 - smoothstep(0.18, 0.24, p));
+    // Crisp short bubbles — zero overlap with later scenes
+    const b1 = smoothstep(0.0, 0.04, p) * (1 - smoothstep(0.14, 0.17, p));
     setBubbleVis(bMayaRef.current, b1);
     setBubbleVis(bRohanRef.current, b1);
     setBubbleVis(bKabirRef.current, b1);
-    setBubbleVis(bSamRef.current, smoothstep(0.24, 0.3, p) * (1 - smoothstep(0.42, 0.48, p)));
+    setBubbleVis(bSamRef.current, smoothstep(samSpeaksAt, samSpeaksAt + 0.03, p) * (1 - smoothstep(0.32, 0.35, p)));
 
-    // Evidence board above team
+    // Other 3 step naturally closer and angle toward Sam's tablet at the exact moment he speaks
+    const gather = smoothstep(samSpeaksAt, 0.42, p) * (1 - smoothstep(0.82, 0.88, p));
+    if (mayaGroupRef.current) {
+      mayaGroupRef.current.position.x = THREE.MathUtils.damp(mayaGroupRef.current.position.x, lerp(-2.05, -1.62, gather), 3.6, dt);
+      mayaGroupRef.current.rotation.y = THREE.MathUtils.damp(mayaGroupRef.current.rotation.y, lerp(0.28, 0.58, gather), 3.6, dt);
+    }
+    if (rohanGroupRef.current) {
+      rohanGroupRef.current.position.x = THREE.MathUtils.damp(rohanGroupRef.current.position.x, lerp(-0.3, -0.05, gather), 3.6, dt);
+      rohanGroupRef.current.rotation.y = THREE.MathUtils.damp(rohanGroupRef.current.rotation.y, lerp(0.04, 0.44, gather), 3.6, dt);
+    }
+    if (kabirGroupRef.current) {
+      kabirGroupRef.current.position.x = THREE.MathUtils.damp(kabirGroupRef.current.position.x, lerp(1.25, 1.32, gather), 3.6, dt);
+      kabirGroupRef.current.rotation.y = THREE.MathUtils.damp(kabirGroupRef.current.rotation.y, lerp(-0.28, 0.34, gather), 3.6, dt);
+    }
+
+    // Scene 3: Evidence Board lifts cleanly out of Sam's tablet, then exits completely before Gate
     if (boardRef.current) {
-      const bv = evidencePhase * (1 - smoothstep(0.55, 0.62, p)) * (1 - reveal);
+      const bv = evIn * (1 - evOut);
       boardRef.current.visible = bv > 0.02;
+      boardRef.current.position.x = THREE.MathUtils.damp(boardRef.current.position.x, lerp(2.15, 0, evIn), 4.8, dt);
+      boardRef.current.position.y = THREE.MathUtils.damp(boardRef.current.position.y, lerp(1.45, 3.35, evIn), 4.8, dt);
       boardRef.current.scale.setScalar(Math.max(0.01, bv));
     }
 
-    // Decision Gate above team
+    // Scene 4: Decision Gate — strictly between 0.53 and 0.68
+    const gv = gateIn * (1 - gateOut);
     if (gateRef.current) {
-      const gv = gatePhase * (1 - smoothstep(0.75, 0.82, p)) * (1 - reveal);
       gateRef.current.visible = gv > 0.02;
       gateRef.current.scale.setScalar(Math.max(0.01, gv));
       gateRef.current.rotation.z += dt * (decisionResolved ? 0.6 : 0.2);
     }
     if (safeRef.current) {
-      const gv = gatePhase * (1 - smoothstep(0.75, 0.82, p)) * (1 - reveal);
       safeRef.current.visible = gv > 0.02;
       safeRef.current.scale.setScalar(Math.max(0.01, gv));
     }
     if (holdRef.current) {
-      const gv = gatePhase * (1 - smoothstep(0.75, 0.82, p)) * (1 - reveal);
       holdRef.current.visible = gv > 0.02;
       holdRef.current.scale.setScalar(Math.max(0.01, gv));
       holdRef.current.position.x = THREE.MathUtils.damp(holdRef.current.position.x, decisionResolved ? -1.45 : 1.45, 5, dt);
       holdRef.current.position.y = THREE.MathUtils.damp(holdRef.current.position.y, decisionResolved ? 2.55 : 3.35, 5, dt);
     }
 
-    // Baseline v1 -> v2
+    // Scene 5: Baseline v1 -> v2 — strictly between 0.70 and 0.82, completely gone before Celebration!
     if (v1Ref.current) {
-      const v = v1Phase * (1 - reveal * 0.9);
+      const v = v1In * (1 - vOut);
       v1Ref.current.visible = v > 0.02;
       v1Ref.current.scale.setScalar(Math.max(0.01, v));
-      v1Ref.current.position.x = THREE.MathUtils.damp(v1Ref.current.position.x, lerp(0, -0.75, v2Phase), 4.5, dt);
+      v1Ref.current.position.x = THREE.MathUtils.damp(v1Ref.current.position.x, lerp(0, -1.08, v2In), 4.8, dt);
+      v1Ref.current.position.y = 3.15;
     }
     if (v2Ref.current) {
-      const v = v2Phase * (1 - reveal * 0.9);
+      const v = v2In * (1 - vOut);
       v2Ref.current.visible = v > 0.02;
       v2Ref.current.scale.setScalar(Math.max(0.01, v));
-      v2Ref.current.position.x = THREE.MathUtils.damp(v2Ref.current.position.x, lerp(1.5, 0.78, v2Phase), 4.5, dt);
+      v2Ref.current.position.x = THREE.MathUtils.damp(v2Ref.current.position.x, lerp(1.5, 1.08, v2In), 4.8, dt);
+      v2Ref.current.position.y = 3.15;
     }
   });
 
@@ -609,7 +914,6 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       <directionalLight position={[-5, 3, -2]} intensity={0.5} color="#D9BFA5" />
 
       <group ref={worldRef} position={[0, -1.22, 0.25]}>
-        {/* Soft lightweight shadow + subtle orbital teal ring */}
         <mesh position={[0.15, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[11, 7]} />
           <meshBasicMaterial map={shadowTex} transparent depthWrite={false} />
@@ -619,7 +923,7 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
           <meshBasicMaterial color="#642B38" transparent opacity={0.35} side={THREE.DoubleSide} />
         </mesh>
 
-        {/* Studio desk */}
+        {/* Studio Desk */}
         <group position={[-0.25, 0, 0.72]}>
           <mesh position={[0, 0.96, 0]}>
             <boxGeometry args={[4.5, 0.11, 1.28]} />
@@ -651,15 +955,24 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
           </mesh>
         </group>
 
-        {/* 3 BIGGER, CLEARER FREELANCERS — staggered thought bubbles with zero overlap! */}
-        <HumanFigure style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[-2.05, 0, -0.22]} rotationY={0.28} moodRef={moodRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
-        <HumanFigure style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[-0.3, 0, -0.4]} rotationY={0.04} moodRef={moodRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
-        <HumanFigure style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[1.25, 0, -0.2]} rotationY={-0.28} moodRef={moodRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
+        {/* 3 Expressive Freelancers — staggered thought bubbles, smoothly turn toward Sam's tablet! */}
+        <group ref={mayaGroupRef} position={[-2.05, 0, -0.22]} rotation={[0, 0.28, 0]}>
+          <HumanFigure style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
+        </group>
+        <group ref={rohanGroupRef} position={[-0.3, 0, -0.4]} rotation={[0, 0.04, 0]}>
+          <HumanFigure style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
+        </group>
+        <group ref={kabirGroupRef} position={[1.25, 0, -0.2]} rotation={[0, -0.28, 0]}>
+          <HumanFigure style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
+        </group>
 
-        {/* 4th — CHILL SAM (hidden until he walks in, never visible during early 360° drag!) */}
+        {/* 4th — Chill Sam (hidden until he walks in!) */}
         <group ref={guideGroupRef} position={[5.4, 0, 0.18]} visible={false}>
           <HumanFigure style="guide" isGuide jacket="#642B38" pants="#292326" skin="#EFC0A2" hair="#292326" position={[0, 0, 0]} moodRef={guideMoodRef} walkRef={walkRef} bubbleTex={bubbles.sam} bubbleRef={bSamRef} bubbleOffset={[0, 2.55, 0.28]} bubbleScale={[1.62, 0.49, 1]} phase={0.7} />
         </group>
+
+        {/* Tasteful low-overhead Celebration Sparkles */}
+        <CelebrationSparkles activeRef={celebrateVisRef} />
 
         {/* Evidence Board */}
         <group ref={boardRef} position={[0, 3.55, -0.35]} visible={false}>
@@ -682,12 +995,12 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
           <mesh><planeGeometry args={[1.72, 0.72]} /><meshBasicMaterial map={cards.hold} transparent /></mesh>
         </group>
 
-        {/* Baseline v1 -> v2 */}
-        <group ref={v1Ref} position={[0, 3.45, -0.2]} visible={false}>
-          <mesh><planeGeometry args={[1.9, 0.78]} /><meshBasicMaterial map={cards.v1} transparent /></mesh>
+        {/* Baseline v1 -> v2 (clean side-by-side framing, never clipped or overlapping) */}
+        <group ref={v1Ref} position={[0, 3.15, -0.2]} visible={false}>
+          <mesh><planeGeometry args={[1.88, 0.76]} /><meshBasicMaterial map={cards.v1} transparent /></mesh>
         </group>
-        <group ref={v2Ref} position={[0.78, 3.72, 0.08]} visible={false}>
-          <mesh><planeGeometry args={[1.9, 0.78]} /><meshBasicMaterial map={cards.v2} transparent /></mesh>
+        <group ref={v2Ref} position={[1.08, 3.15, -0.1]} visible={false}>
+          <mesh><planeGeometry args={[1.88, 0.76]} /><meshBasicMaterial map={cards.v2} transparent /></mesh>
         </group>
       </group>
     </>

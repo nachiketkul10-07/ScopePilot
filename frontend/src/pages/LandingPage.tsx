@@ -24,15 +24,20 @@ export function LandingPage() {
 
   // Only update React state across coarse threshold crossings -> ZERO scroll lag!
   const [phase, setPhase] = useState<'intro' | 'gate' | 'reveal'>('intro');
+  const [showIncomingMsg, setShowIncomingMsg] = useState(true);
   const [decisionResolved, setDecisionResolved] = useState(false);
   const [decisionOption, setDecisionOption] = useState<'on_submit' | 'after_approval'>('on_submit');
 
   useEffect(() => {
     return scrollYProgress.on('change', (v) => {
       progressRef.current = v;
-      if (v >= 0.87) {
+      setShowIncomingMsg((prev) => {
+        const next = v < 0.16;
+        return prev === next ? prev : next;
+      });
+      if (v >= 0.93) {
         setPhase((prev) => (prev === 'reveal' ? prev : 'reveal'));
-      } else if (v >= 0.56 && v <= 0.78) {
+      } else if (v >= 0.53 && v <= 0.67) {
         setPhase((prev) => (prev === 'gate' ? prev : 'gate'));
       } else {
         setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
@@ -127,9 +132,51 @@ export function LandingPage() {
             </Suspense>
           </div>
 
+          {/* Solid crisp incoming client message card dead-centered right on the front edge of the table */}
+          <div className="absolute inset-x-0 top-[63vh] flex justify-center z-30 px-4 pointer-events-none">
+            <motion.div
+              initial={false}
+              animate={{ opacity: showIncomingMsg ? 1 : 0, y: showIncomingMsg ? 0 : 12 }}
+              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full max-w-lg"
+            >
+              <div className="bg-surface border border-teal-border rounded-2xl px-4 py-2.5 shadow-elevated">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-unclear-text">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-unclear opacity-70" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-unclear" />
+                    </span>
+                    <span>New client message · Hearth &amp; Crumb Bakery</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-muted">Just now</span>
+                </div>
+                <p className="font-serif italic text-xs sm:text-sm text-navy leading-relaxed">
+                  “I need a website where customers can{' '}
+                  <span className="bg-confirmed-bg text-confirmed-text px-1 rounded not-italic font-sans font-semibold text-[11px]">
+                    order cakes
+                  </span>{' '}
+                  and{' '}
+                  <span className="bg-confirmed-bg text-confirmed-text px-1 rounded not-italic font-sans font-semibold text-[11px]">
+                    pay online
+                  </span>
+                  . Keep it{' '}
+                  <span className="bg-unclear-bg text-unclear-text px-1 rounded not-italic font-sans font-semibold text-[11px]">
+                    simple
+                  </span>
+                  , and I want it{' '}
+                  <span className="bg-missing-bg text-missing-text px-1 rounded not-italic font-sans font-semibold text-[11px]">
+                    before the festival season
+                  </span>
+                  .”
+                </p>
+              </div>
+            </motion.div>
+          </div>
+
           {/* Subtle drag + scroll cues at very start */}
           {phase === 'intro' && (
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 text-[11px] font-medium text-ink-muted pointer-events-none bg-white/75 backdrop-blur px-4 py-1.5 rounded-full border border-line/80 shadow-sm">
+            <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-4 text-[11px] font-medium text-ink-muted pointer-events-none bg-white/75 backdrop-blur px-4 py-1 rounded-full border border-line/80 shadow-sm">
               <span className="inline-flex items-center gap-1">
                 <ChevronDown className="w-3.5 h-3.5 text-teal animate-bounce" />
                 Scroll
