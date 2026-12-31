@@ -68,6 +68,20 @@ function makeSoftShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
+function makeFloorGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 64);
+  g.addColorStop(0, 'rgba(217, 191, 165, 0.34)');
+  g.addColorStop(0.5, 'rgba(246, 240, 232, 0.16)');
+  g.addColorStop(1, 'rgba(246, 240, 232, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(canvas);
+}
+
 function makeWoodTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -723,6 +737,10 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   const holdRef = useRef<THREE.Group>(null);
   const v1Ref = useRef<THREE.Group>(null);
   const v2Ref = useRef<THREE.Group>(null);
+  const ambientLightRef = useRef<THREE.AmbientLight>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight>(null);
+  const cursorLightRef = useRef<THREE.PointLight>(null);
 
   const moodRef = useRef<CharacterMood>('confused');
   const guideMoodRef = useRef<CharacterMood>('confident');
@@ -736,6 +754,7 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   const bSamRef = useRef<THREE.Mesh | null>(null);
 
   const shadowTex = useMemo(() => makeSoftShadowTexture(), []);
+  const floorGlowTex = useMemo(() => makeFloorGlowTexture(), []);
   const woodTex = useMemo(() => makeWoodTexture(), []);
 
   const bubbles = useMemo(
@@ -776,11 +795,12 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   useEffect(() => {
     return () => {
       shadowTex.dispose();
+      floorGlowTex.dispose();
       woodTex.dispose();
       Object.values(bubbles).forEach((t) => t.dispose());
       Object.values(cards).forEach((t) => t.dispose());
     };
-  }, [shadowTex, woodTex, bubbles, cards]);
+  }, [shadowTex, floorGlowTex, woodTex, bubbles, cards]);
 
   const setBubbleVis = (mesh: THREE.Mesh | null, opacity: number) => {
     if (!mesh) return;
@@ -823,6 +843,44 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     guideMoodRef.current = p >= 0.82 || (p >= 0.52 && decisionResolved && p < 0.68) ? 'celebrating' : 'confident';
     celebrateVisRef.current = smoothstep(0.83, 0.86, p) * (1 - smoothstep(0.91, 0.94, p));
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
+
+    // Subtle 3-point cinematic lighting shift by story mood + cursor-follow specular sheen (zero lag!)
+    const clarityBoost = smoothstep(0.24, 0.45, p);
+    const celebrateLift = smoothstep(0.82, 0.92, p);
+    if (ambientLightRef.current) {
+      ambientLightRef.current.intensity = THREE.MathUtils.damp(
+        ambientLightRef.current.intensity,
+        lerp(0.95, 1.18, clarityBoost) + celebrateLift * 0.14,
+        3.2,
+        dt,
+      );
+    }
+    if (keyLightRef.current) {
+      keyLightRef.current.intensity = THREE.MathUtils.damp(
+        keyLightRef.current.intensity,
+        lerp(1.12, 1.48, clarityBoost) + celebrateLift * 0.22,
+        3.2,
+        dt,
+      );
+    }
+    if (rimLightRef.current) {
+      rimLightRef.current.intensity = THREE.MathUtils.damp(
+        rimLightRef.current.intensity,
+        lerp(0.4, 0.78, clarityBoost) + celebrateLift * 0.2,
+        3.2,
+        dt,
+      );
+    }
+    if (cursorLightRef.current) {
+      cursorLightRef.current.position.x = THREE.MathUtils.damp(cursorLightRef.current.position.x, state.pointer.x * 3.8, 3.5, dt);
+      cursorLightRef.current.position.y = THREE.MathUtils.damp(cursorLightRef.current.position.y, 2.2 + state.pointer.y * 1.4, 3.5, dt);
+      cursorLightRef.current.intensity = THREE.MathUtils.damp(
+        cursorLightRef.current.intensity,
+        lerp(0.32, 0.55, clarityBoost) + celebrateLift * 0.18,
+        3.2,
+        dt,
+      );
+    }
 
     // Gentle weighted camera orbit + silky damped 360° drag rotation
     if (worldRef.current) {
@@ -909,11 +967,16 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
 
   return (
     <>
-      <ambientLight intensity={1.18} />
-      <directionalLight position={[5, 8, 6]} intensity={1.35} color="#FFFFFF" />
-      <directionalLight position={[-5, 3, -2]} intensity={0.5} color="#D9BFA5" />
+      <ambientLight ref={ambientLightRef} intensity={0.95} color="#FAF6F2" />
+      <directionalLight ref={keyLightRef} position={[5, 8, 6]} intensity={1.15} color="#FFFBF5" />
+      <directionalLight ref={rimLightRef} position={[-5.5, 4, -3]} intensity={0.45} color="#D9BFA5" />
+      <pointLight ref={cursorLightRef} position={[0, 2.2, 4.2]} intensity={0.35} color="#E8D7C5" distance={12} decay={2} />
 
       <group ref={worldRef} position={[0, -1.22, 0.25]}>
+        <mesh position={[0.15, 0.008, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[12.5, 8.2]} />
+          <meshBasicMaterial map={floorGlowTex} transparent depthWrite={false} />
+        </mesh>
         <mesh position={[0.15, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[11, 7]} />
           <meshBasicMaterial map={shadowTex} transparent depthWrite={false} />
