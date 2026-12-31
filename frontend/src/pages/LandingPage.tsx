@@ -5,9 +5,10 @@ import { ArrowRight, ChevronDown, RotateCw, Volume2, VolumeX } from 'lucide-reac
 import { BrandLogo } from '../components/BrandLogo';
 import type { SpeakerId, SpeakingState } from '../components/landing/ScopePilot3DStage';
 
-type ClipKey = 'maya' | 'rohan' | 'kabir' | 'sam' | 'sam_evidence' | 'sam_decision' | 'sam_baseline';
+type ClipKey = 'intro' | 'maya' | 'rohan' | 'kabir' | 'sam' | 'sam_evidence' | 'sam_decision' | 'sam_baseline' | 'outro';
 
-const CLIP_SPEAKER: Record<ClipKey, SpeakerId> = {
+const CLIP_SPEAKER: Record<ClipKey, SpeakerId | null> = {
+  intro: null,
   maya: 'maya',
   rohan: 'rohan',
   kabir: 'kabir',
@@ -15,9 +16,11 @@ const CLIP_SPEAKER: Record<ClipKey, SpeakerId> = {
   sam_evidence: 'sam',
   sam_decision: 'sam',
   sam_baseline: 'sam',
+  outro: null,
 };
 
 const CLIP_URLS: Record<ClipKey, string> = {
+  intro: '/audio/intro_narrator.mp3',
   maya: '/audio/maya_simple.mp3',
   rohan: '/audio/rohan_payment.mp3',
   kabir: '/audio/kabir_date.mp3',
@@ -25,6 +28,7 @@ const CLIP_URLS: Record<ClipKey, string> = {
   sam_evidence: '/audio/sam_evidence.mp3',
   sam_decision: '/audio/sam_decision.mp3',
   sam_baseline: '/audio/sam_baseline.mp3',
+  outro: '/audio/outro_reveal.mp3',
 };
 
 const ScopePilot3DStage = lazy(() =>
@@ -56,12 +60,13 @@ export function LandingPage() {
   const audioRef = useRef<Record<ClipKey, HTMLAudioElement> | null>(null);
   const activeClipRef = useRef<HTMLAudioElement | null>(null);
   const introTimerRef = useRef<number | null>(null);
-  const playedBeatRef = useRef<{ intro: boolean; sam: boolean; evidence: boolean; decision: boolean; baseline: boolean }>({
+  const playedBeatRef = useRef<{ intro: boolean; sam: boolean; evidence: boolean; decision: boolean; baseline: boolean; outro: boolean }>({
     intro: false,
     sam: false,
     evidence: false,
     decision: false,
     baseline: false,
+    outro: false,
   });
 
   // Real-time lip-sync state (mutated inside rAF, zero React re-renders!)
@@ -176,7 +181,8 @@ export function LandingPage() {
     };
     el.play()
       .then(() => {
-        if (activeClipRef.current === el) startLipMeter(speaker);
+        if (activeClipRef.current === el && speaker) startLipMeter(speaker);
+        else stopLipMeter();
       })
       .catch(() => {
         stopLipMeter();
@@ -186,20 +192,25 @@ export function LandingPage() {
   const playIntroSequence = () => {
     if (playedBeatRef.current.intro || !soundEnabledRef.current) return;
     playedBeatRef.current.intro = true;
-    playClip('maya', () => {
+    playClip('intro', () => {
       introTimerRef.current = window.setTimeout(() => {
         if (progressRef.current >= 0.24 || !soundEnabledRef.current) return;
-        playClip('rohan', () => {
+        playClip('maya', () => {
           introTimerRef.current = window.setTimeout(() => {
             if (progressRef.current >= 0.24 || !soundEnabledRef.current) return;
-            playClip('kabir');
+            playClip('rohan', () => {
+              introTimerRef.current = window.setTimeout(() => {
+                if (progressRef.current >= 0.24 || !soundEnabledRef.current) return;
+                playClip('kabir');
+              }, 180);
+            });
           }, 180);
         });
-      }, 180);
+      }, 200);
     });
   };
 
-  // Preload all 7 voiceover clips once on mount & clean up on unmount
+  // Preload all 8 voiceover clips once on mount & clean up on unmount
   useEffect(() => {
     const map = {} as Record<ClipKey, HTMLAudioElement>;
     (Object.keys(CLIP_URLS) as ClipKey[]).forEach((key) => {
@@ -235,7 +246,7 @@ export function LandingPage() {
     }
     // Immediately play the clip matching current scroll beat!
     const p = progressRef.current;
-    playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false };
+    playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false, outro: false };
     if (p < 0.24) {
       playIntroSequence();
     } else if (p < 0.35) {
@@ -250,6 +261,9 @@ export function LandingPage() {
     } else if (p < 0.82) {
       playedBeatRef.current.baseline = true;
       playClip('sam_baseline');
+    } else if (p >= 0.92) {
+      playedBeatRef.current.outro = true;
+      playClip('outro');
     }
   };
 
@@ -271,7 +285,7 @@ export function LandingPage() {
         return prev === next ? prev : next;
       });
 
-      // Exact scroll-beat voiceover triggers (never overlapping, synced to bubbles & lips!)
+      // Exact scroll-beat voiceover triggers (replays automatically when scrolling back to top — no refresh needed!)
       if (soundEnabledRef.current) {
         const b = playedBeatRef.current;
         if (v < 0.14) {
@@ -280,27 +294,55 @@ export function LandingPage() {
           b.decision = false;
           b.baseline = false;
           if (!b.intro) playIntroSequence();
-        } else if (v >= 0.24 && v < 0.34 && !b.sam) {
-          if (introTimerRef.current !== null) {
-            window.clearTimeout(introTimerRef.current);
-            introTimerRef.current = null;
+        } else if (v >= 0.24 && v < 0.34) {
+          b.intro = false; // Allow intro to replay cleanly whenever user returns to top!
+          if (!b.sam) {
+            if (introTimerRef.current !== null) {
+              window.clearTimeout(introTimerRef.current);
+              introTimerRef.current = null;
+            }
+            b.sam = true;
+            b.evidence = false;
+            playClip('sam');
           }
-          b.sam = true;
+        } else if (v >= 0.35 && v < 0.50) {
+          b.intro = false;
+          b.sam = false;
+          if (!b.evidence) {
+            b.evidence = true;
+            b.decision = false;
+            playClip('sam_evidence');
+          }
+        } else if (v >= 0.53 && v < 0.67) {
+          b.intro = false;
           b.evidence = false;
-          playClip('sam');
-        } else if (v >= 0.35 && v < 0.50 && !b.evidence) {
-          b.evidence = true;
+          if (!b.decision) {
+            b.decision = true;
+            b.baseline = false;
+            playClip('sam_decision');
+          }
+        } else if (v >= 0.70 && v < 0.81) {
+          b.intro = false;
           b.decision = false;
-          playClip('sam_evidence');
-        } else if (v >= 0.53 && v < 0.67 && !b.decision) {
-          b.decision = true;
+          if (!b.baseline) {
+            b.baseline = true;
+            playClip('sam_baseline');
+          }
+        } else if (v >= 0.83 && v < 0.92) {
+          b.intro = false;
+          b.sam = false;
+          b.evidence = false;
+          b.decision = false;
           b.baseline = false;
-          playClip('sam_decision');
-        } else if (v >= 0.70 && v < 0.81 && !b.baseline) {
-          b.baseline = true;
-          playClip('sam_baseline');
-        } else if (v >= 0.83 && activeClipRef.current) {
-          stopAllAudio();
+          b.outro = false;
+          if (activeClipRef.current) stopAllAudio();
+        } else if (v >= 0.92) {
+          b.intro = false;
+          b.baseline = false;
+          if (!b.outro) {
+            b.outro = true;
+            playClip('outro');
+          }
         }
       }
 
@@ -330,6 +372,8 @@ export function LandingPage() {
   const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     dragYawRef.current = 0;
+    playedBeatRef.current = { intro: false, sam: false, evidence: false, decision: false, baseline: false, outro: false };
+    stopAllAudio();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
