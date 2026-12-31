@@ -81,3 +81,21 @@
     scroll-behavior: auto !important;
   }
 }
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  body,
+  html {
+    background: #fcfaf7 !important;
+  }
+}

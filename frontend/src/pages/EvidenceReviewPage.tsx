@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,6 +20,9 @@ type FilterTab = 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
 
 export function EvidenceReviewPage() {
   const { activeRequest, refreshWorkspace, searchQuery, pushToast } = useWorkspace();
+  const [searchParams] = useSearchParams();
+  const highlightCode = searchParams.get('highlight');
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [findings, setFindings] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +62,18 @@ export function EvidenceReviewPage() {
     loadFindings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRequest?.id]);
+
+  // Auto-select and scroll to finding linked via ?highlight=E-XX
+  useEffect(() => {
+    if (!highlightCode || findings.length === 0) return;
+    const match = findings.find((f) => f.code.toLowerCase() === highlightCode.toLowerCase());
+    if (!match) return;
+    setFilter('all');
+    setSelectedId(match.id);
+    window.setTimeout(() => {
+      cardRefs.current[match.id]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+  }, [highlightCode, findings]);
 
   const selectedFinding = findings.find((f) => f.id === selectedId) || null;
 
@@ -341,6 +356,9 @@ export function EvidenceReviewPage() {
                 return (
                   <div
                     key={f.id}
+                    ref={(el) => {
+                      cardRefs.current[f.id] = el;
+                    }}
                     onClick={() => setSelectedId(f.id)}
                     role="button"
                     tabIndex={0}

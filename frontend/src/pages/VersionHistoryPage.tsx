@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { History, Layers, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { GitCompare, History, Layers, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditEvent, ScopeVersion } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
@@ -10,6 +10,8 @@ export function VersionHistoryPage() {
   const [versions, setVersions] = useState<ScopeVersion[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [selectedVerId, setSelectedVerId] = useState<string | null>(null);
+  const [baseVerId, setBaseVerId] = useState<string | null>(null);
+  const [compareVerId, setCompareVerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadHistory = useCallback(async () => {
@@ -25,6 +27,10 @@ export function VersionHistoryPage() {
       if (vers.length > 0 && !selectedVerId) {
         setSelectedVerId(vers[0].id);
       }
+      if (vers.length >= 2) {
+        setCompareVerId((prev) => prev || vers[0].id);
+        setBaseVerId((prev) => prev || vers[1].id);
+      }
     } finally {
       setLoading(false);
     }
@@ -36,6 +42,21 @@ export function VersionHistoryPage() {
   }, [activeRequest?.id]);
 
   const selectedVersion = versions.find((v) => v.id === selectedVerId) || null;
+  const baseVersion = versions.find((v) => v.id === baseVerId) || null;
+  const compareVersion = versions.find((v) => v.id === compareVerId) || null;
+
+  const sideBySideDiff = useMemo(() => {
+    if (!baseVersion || !compareVersion) return null;
+    const baseReqs = baseVersion.items?.confirmed_requirements || [];
+    const compReqs = compareVersion.items?.confirmed_requirements || [];
+    const baseKeys = new Set(baseReqs.map((r) => (r.raw_statement || r.statement).trim().toLowerCase()));
+    const compKeys = new Set(compReqs.map((r) => (r.raw_statement || r.statement).trim().toLowerCase()));
+
+    const removed = baseReqs.filter((r) => !compKeys.has((r.raw_statement || r.statement).trim().toLowerCase()));
+    const added = compReqs.filter((r) => !baseKeys.has((r.raw_statement || r.statement).trim().toLowerCase()));
+    const unchanged = compReqs.filter((r) => baseKeys.has((r.raw_statement || r.statement).trim().toLowerCase()));
+    return { added, removed, unchanged };
+  }, [baseVersion, compareVersion]);
 
   if (!activeRequest) {
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to view version history.</div>;
@@ -103,6 +124,91 @@ export function VersionHistoryPage() {
           </div>
         )}
       </div>
+
+      {/* Side-by-Side Version Diff (when >= 2 versions exist) */}
+      {versions.length >= 2 && baseVersion && compareVersion && sideBySideDiff && (
+        <div className="bg-surface border border-line rounded-2xl p-5 shadow-card flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
+            <div className="flex items-center gap-2">
+              <GitCompare className="w-4 h-4 text-teal" />
+              <h2 className="text-sm font-bold text-navy">Side-by-Side Version Diff</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="Select base version"
+                value={baseVerId || ''}
+                onChange={(e) => setBaseVerId(e.target.value)}
+                className="h-8 px-2.5 rounded-lg border border-line bg-canvas font-mono text-navy"
+              >
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    Base: v{v.number}.0 ({v.status})
+                  </option>
+                ))}
+              </select>
+              <span className="text-ink-muted font-semibold">vs</span>
+              <select
+                aria-label="Select compare version"
+                value={compareVerId || ''}
+                onChange={(e) => setCompareVerId(e.target.value)}
+                className="h-8 px-2.5 rounded-lg border border-line bg-canvas font-mono text-navy"
+              >
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    Compare: v{v.number}.0 ({v.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* Base column (removed highlighted) */}
+            <div className="rounded-xl border border-line bg-canvas p-4 flex flex-col gap-2">
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-mono font-bold text-navy">v{baseVersion.number}.0 · Base</span>
+                <span className="text-[11px] font-semibold text-missing-text">
+                  {sideBySideDiff.removed.length} removed
+                </span>
+              </div>
+              {sideBySideDiff.removed.map((r, i) => (
+                <div key={`rem-${i}`} className="p-2.5 rounded-lg bg-missing-bg border border-missing-border text-missing-text">
+                  <span className="font-mono font-bold mr-1.5">−</span>
+                  <span>{r.raw_statement || r.statement}</span>
+                </div>
+              ))}
+              {sideBySideDiff.unchanged.map((r, i) => (
+                <div key={`ub-${i}`} className="p-2.5 rounded-lg bg-surface border border-line text-ink">
+                  <span className="font-mono text-ink-muted mr-1.5">{r.code}</span>
+                  <span>{r.raw_statement || r.statement}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Compare column (added highlighted) */}
+            <div className="rounded-xl border border-teal-border bg-teal-tint/40 p-4 flex flex-col gap-2">
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-mono font-bold text-navy">v{compareVersion.number}.0 · Target</span>
+                <span className="text-[11px] font-semibold text-confirmed-text">
+                  {sideBySideDiff.added.length} added
+                </span>
+              </div>
+              {sideBySideDiff.added.map((r, i) => (
+                <div key={`add-${i}`} className="p-2.5 rounded-lg bg-confirmed-bg border border-confirmed-border text-confirmed-text font-medium">
+                  <span className="font-mono font-bold mr-1.5">+</span>
+                  <span>{r.raw_statement || r.statement}</span>
+                </div>
+              ))}
+              {sideBySideDiff.unchanged.map((r, i) => (
+                <div key={`uc-${i}`} className="p-2.5 rounded-lg bg-surface border border-line text-ink">
+                  <span className="font-mono text-ink-muted mr-1.5">{r.code}</span>
+                  <span>{r.raw_statement || r.statement}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Selected Version Snapshot */}
       {selectedVersion && (

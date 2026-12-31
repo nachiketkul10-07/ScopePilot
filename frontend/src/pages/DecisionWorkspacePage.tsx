@@ -14,6 +14,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import type { Decision, DecisionsWorkspace } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { DependencyFlowGraph } from '../components/DependencyFlowGraph';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function DecisionWorkspacePage() {
@@ -121,6 +122,9 @@ export function DecisionWorkspacePage() {
             </div>
           )}
 
+          {/* Visual Dependency Flow Diagram */}
+          <DependencyFlowGraph ws={ws} />
+
           {/* Engine summary bar */}
           <div className="bg-surface border border-line rounded-xl p-4 shadow-card flex flex-wrap items-center justify-between gap-4 text-xs">
             <div className="flex flex-wrap items-center gap-4">
@@ -169,6 +173,22 @@ export function DecisionWorkspacePage() {
 
                   <h3 className="text-base font-bold text-navy">{dec.question}</h3>
                   <p className="text-xs text-ink-muted mt-1 leading-relaxed">{dec.why_it_matters}</p>
+
+                  {dec.trigger_finding_codes.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-navy">
+                      <span className="font-semibold text-ink-muted">Evidence triggers:</span>
+                      {dec.trigger_finding_codes.map((code) => (
+                        <Link
+                          key={code}
+                          to={`/app/evidence?highlight=${encodeURIComponent(code)}`}
+                          className="font-mono font-semibold px-1.5 py-0.5 rounded bg-teal-tint border border-teal-border text-teal hover:bg-teal hover:text-surface transition-colors"
+                          title={`Jump to ${code} in Evidence Review`}
+                        >
+                          {code}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
 
                   {dec.affected_deliverables.length > 0 && (
                     <div className="mt-2.5 text-[11px] text-navy">

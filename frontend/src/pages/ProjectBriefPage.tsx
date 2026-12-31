@@ -3,9 +3,12 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   FileCheck2,
   Loader2,
+  Printer,
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -23,6 +26,7 @@ export function ProjectBriefPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
 
   const loadBrief = useCallback(async () => {
     if (!activeRequest) return;
@@ -69,6 +73,72 @@ export function ProjectBriefPage() {
     }
   };
 
+  const buildMarkdown = () => {
+    if (!brief) return '';
+    const lines: string[] = [
+      `# ${brief.project_title}`,
+      `**Client:** ${brief.client_name}`,
+      `**Baseline:** ${brief.latest_version_number ? `v${brief.latest_version_number}.0 (Approved)` : 'Draft'}`,
+      '',
+      '## Project Objective',
+      objective || brief.objective,
+      '',
+      '## Confirmed Requirements',
+      ...(brief.confirmed_requirements.length
+        ? brief.confirmed_requirements.map(
+            (r) => `- **${r.code}:** ${r.raw_statement}${r.quote ? ` *(Source: "${r.quote}")*` : ''}`,
+          )
+        : ['- None confirmed yet.']),
+      '',
+      '## Functional Requirements',
+      ...brief.functional_requirements.map((r) => `- **${r.code}:** ${r.statement}`),
+      '',
+      '## Constraints & Non-Functional Requirements',
+      ...brief.constraints.map((c) => `- **${c.code}:** ${c.statement}`),
+      ...brief.non_functional_requirements.map((nf) => `- **${nf.label}:** ${nf.value}`),
+      '',
+      '## Assumptions',
+      ...assumptionsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((a) => `- ${a}`),
+      '',
+      '## Decisions',
+      ...brief.decisions.map((d) => `- **${d.code}:** ${d.question} — **${d.answer_label}**`),
+      '',
+      '## Deliverables',
+      ...brief.deliverables.map((dl) => `- **${dl.name}** — ${dl.readiness.replace('_', ' ')}`),
+      '',
+      '## Unresolved / To Be Confirmed',
+      ...(brief.unresolved_questions.length
+        ? brief.unresolved_questions.map((q) => `- **${q.code}:** ${q.question} *(To be confirmed)*`)
+        : ['- None remaining.']),
+      '',
+      '## Acceptance Criteria',
+      ...brief.acceptance_criteria.map(
+        (ac, i) =>
+          `- **${ac.finding_code || `AC-${i + 1}`}:** Given ${ac.given_text}, when ${ac.when_text}, then ${ac.then_text}.`,
+      ),
+    ];
+    return lines.join('\n');
+  };
+
+  const handleCopyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(buildMarkdown());
+      setCopiedMd(true);
+      pushToast('success', 'Project brief copied as Markdown!');
+      window.setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      pushToast('error', 'Could not access clipboard. Try Print / PDF instead.');
+    }
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
   if (!activeRequest) {
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to view its brief.</div>;
   }
@@ -88,7 +158,25 @@ export function ProjectBriefPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleCopyMarkdown}
+            disabled={loading || !brief}
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-surface text-navy text-xs font-semibold hover:bg-canvas disabled:opacity-60"
+          >
+            {copiedMd ? <Check className="w-3.5 h-3.5 text-confirmed" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copiedMd ? 'Copied!' : 'Copy Markdown'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={loading || !brief}
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-surface text-navy text-xs font-semibold hover:bg-canvas disabled:opacity-60"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print / PDF</span>
+          </button>
           {brief?.latest_version_number && (
             <Link
               to="/app/compare"
@@ -145,7 +233,13 @@ export function ProjectBriefPage() {
                   <div key={item.id} className="p-3 rounded-xl bg-confirmed-bg/40 border border-confirmed-border flex items-start justify-between gap-3">
                     <div>
                       <div className="text-sm font-semibold text-navy">
-                        <span className="font-mono text-xs text-confirmed-text mr-2">{item.code}</span>
+                        <Link
+                          to={`/app/evidence?highlight=${encodeURIComponent(item.code)}`}
+                          className="font-mono text-xs text-confirmed-text underline decoration-dotted hover:text-teal mr-2"
+                          title={`Jump to ${item.code} in Evidence Review`}
+                        >
+                          {item.code}
+                        </Link>
                         {item.raw_statement}
                       </div>
                       {item.quote && (
@@ -168,7 +262,12 @@ export function ProjectBriefPage() {
                 <ul className="space-y-1.5 text-xs text-ink">
                   {brief.functional_requirements.map((r) => (
                     <li key={r.id} className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <span className="font-mono text-[10px] text-teal-dark mr-1.5">{r.code}</span>
+                      <Link
+                        to={`/app/evidence?highlight=${encodeURIComponent(r.code)}`}
+                        className="font-mono text-[10px] font-semibold text-teal hover:underline mr-1.5"
+                      >
+                        {r.code}
+                      </Link>
                       <span>{r.statement}</span>
                     </li>
                   ))}
@@ -179,7 +278,12 @@ export function ProjectBriefPage() {
                 <ul className="space-y-1.5 text-xs text-ink">
                   {brief.constraints.map((c) => (
                     <li key={c.id} className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <span className="font-mono text-[10px] text-unclear-text mr-1.5">{c.code}</span>
+                      <Link
+                        to={`/app/evidence?highlight=${encodeURIComponent(c.code)}`}
+                        className="font-mono text-[10px] font-semibold text-unclear-text hover:underline mr-1.5"
+                      >
+                        {c.code}
+                      </Link>
                       <span>{c.statement}</span>
                     </li>
                   ))}
@@ -215,9 +319,18 @@ export function ProjectBriefPage() {
                 {brief.acceptance_criteria.map((ac, idx) => (
                   <div key={idx} className="p-3.5 rounded-xl bg-canvas border border-line text-xs flex flex-col gap-1">
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-mono text-[10px] font-semibold text-teal-dark">
-                        {ac.finding_code || `AC-${idx + 1}`}
-                      </span>
+                      {ac.finding_code ? (
+                        <Link
+                          to={`/app/evidence?highlight=${encodeURIComponent(ac.finding_code)}`}
+                          className="font-mono text-[10px] font-semibold text-teal hover:underline"
+                        >
+                          {ac.finding_code}
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-[10px] font-semibold text-teal-dark">
+                          AC-{idx + 1}
+                        </span>
+                      )}
                       <StatusBadge variant={ac.status === 'confirmed' ? 'confirmed' : 'to_be_confirmed'} />
                     </div>
                     <div><strong className="text-navy">Given:</strong> {ac.given_text}</div>
