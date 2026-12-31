@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: scopepilot-db
+    environment:
+      POSTGRES_USER: scopepilot
+      POSTGRES_PASSWORD: scopepilot
+      POSTGRES_DB: scopepilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scopepilot -d scopepilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: scopepilot-api
+    environment:
+      DATABASE_URL: postgresql+psycopg://scopepilot:scopepilot@db:5432/scopepilot
+      JWT_SECRET: ${JWT_SECRET:-dev-scopepilot-secret-change-me}
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

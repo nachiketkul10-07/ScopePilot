@@ -1,0 +1,253 @@
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface RequestCounts {
+  findings_total: number;
+  confirmed: number;
+  unclear: number;
+  missing: number;
+  open_decisions: number;
+  decisions_total: number;
+  safe_deliverables: number;
+  blocked_deliverables: number;
+  conditional_deliverables: number;
+  scope_changes: number;
+  pending_changes: number;
+}
+
+export interface RequestSummary {
+  id: string;
+  title: string;
+  client_name: string;
+  original_text: string;
+  text_hash: string;
+  profile: string | null;
+  status: string;
+  engine_label: string;
+  is_demo: boolean;
+  created_at: string;
+  latest_version_number: number | null;
+  counts: RequestCounts;
+}
+
+export interface EvidenceSpan {
+  id: string;
+  start_pos: number;
+  end_pos: number;
+  quote: string;
+  is_valid: boolean;
+}
+
+export interface Finding {
+  id: string;
+  request_id: string;
+  code: string;
+  type: 'objective' | 'deliverable' | 'feature' | 'constraint' | 'date' | 'responsibility';
+  status: 'confirmed' | 'unclear' | 'missing';
+  statement: string;
+  explanation: string | null;
+  basis: string;
+  review_state: 'suggested' | 'confirmed' | 'edited' | 'dismissed' | 'rejected';
+  contradiction: boolean;
+  contradiction_note: string | null;
+  fingerprint: string;
+  row_version: number;
+  created_at: string;
+  spans: EvidenceSpan[];
+}
+
+export interface DecisionOption {
+  key: string;
+  label: string;
+  description: string;
+  impact_summary: string;
+  deliverable_effects: Record<string, string>;
+}
+
+export interface Decision {
+  id: string;
+  request_id: string;
+  code: string;
+  question: string;
+  why_it_matters: string;
+  options: DecisionOption[];
+  basis: string;
+  priority: number;
+  review_state: 'candidate' | 'open' | 'answered' | 'dismissed' | 'not_applicable';
+  answer: string | null;
+  row_version: number;
+  trigger_finding_ids: string[];
+  trigger_finding_codes: string[];
+  affected_deliverables: string[];
+}
+
+export interface Deliverable {
+  id: string;
+  request_id: string;
+  code: string;
+  name: string;
+  description: string;
+  readiness: 'safe' | 'on_hold' | 'conditional';
+  blocked_reason: string | null;
+  active_workflow_note: string | null;
+  blocking_decisions: string[];
+}
+
+export interface Dependency {
+  id: string;
+  decision_id: string;
+  decision_code: string;
+  deliverable_id: string;
+  deliverable_name: string;
+  basis: string;
+  rule_version: string;
+  blocks_when_open: boolean;
+  effect_summary: string;
+  effect_by_option: Record<string, { readiness?: string; note?: string }>;
+}
+
+export interface DecisionsWorkspace {
+  request_id: string;
+  profile: string | null;
+  pack_version: string;
+  pack_supported: boolean;
+  valid_workflow_count: number;
+  workflow_cap: number;
+  decisions: Decision[];
+  deliverables: Deliverable[];
+  dependencies: Dependency[];
+  safe_core: Deliverable[];
+  on_hold: Deliverable[];
+  conditional: Deliverable[];
+}
+
+export interface AcceptanceCriterion {
+  id?: string | null;
+  finding_id?: string | null;
+  finding_code?: string | null;
+  given_text: string;
+  when_text: string;
+  then_text: string;
+  status: string;
+}
+
+export interface BriefFindingItem {
+  id: string;
+  code: string;
+  type: string;
+  status: string;
+  review_state: string;
+  statement: string;
+  raw_statement: string;
+  quote: string | null;
+}
+
+export interface BriefData {
+  request_id: string;
+  project_title: string;
+  client_name: string;
+  objective: string;
+  confirmed_requirements: BriefFindingItem[];
+  functional_requirements: BriefFindingItem[];
+  non_functional_requirements: { label: string; value: string }[];
+  constraints: BriefFindingItem[];
+  assumptions: string[];
+  unresolved_questions: { id: string; code: string; question: string; why_it_matters: string; status: string }[];
+  decisions: {
+    id: string;
+    code: string;
+    question: string;
+    review_state: string;
+    answer: string | null;
+    answer_label: string;
+    basis: string;
+  }[];
+  deliverables: {
+    id: string;
+    code: string;
+    name: string;
+    description: string;
+    readiness: string;
+    blocked_reason: string | null;
+    active_workflow_note: string | null;
+  }[];
+  acceptance_criteria: AcceptanceCriterion[];
+  open_item_count: number;
+  latest_version_number: number | null;
+  latest_version_id: string | null;
+  latest_version_status: string | null;
+}
+
+export interface ScopeVersion {
+  id: string;
+  request_id: string;
+  number: number;
+  title: string;
+  summary: string;
+  status: 'approved' | 'superseded';
+  items: Record<string, unknown> & {
+    objective?: string;
+    confirmed_requirements?: BriefFindingItem[];
+    applied_changes?: string[];
+  };
+  approved_by: string;
+  approver_name: string;
+  approved_at: string;
+  created_at: string;
+  acceptance_criteria: AcceptanceCriterion[];
+}
+
+export interface ScopeChange {
+  id: string;
+  request_id: string;
+  base_version_id: string;
+  message: string;
+  kind: 'addition' | 'modification' | 'removal' | 'unchanged';
+  title: string;
+  description: string;
+  before_text: string | null;
+  after_text: string | null;
+  evidence: {
+    quote?: string;
+    start_pos?: number;
+    end_pos?: number;
+    is_valid?: boolean;
+    note?: string;
+  };
+  verdict: 'proposed' | 'accepted' | 'rejected' | 'deferred';
+  rationale: string | null;
+  applied_in_version: number | null;
+  row_version: number;
+  created_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  actor_id: string;
+  request_id: string | null;
+  entity: string;
+  entity_id: string;
+  action: string;
+  summary: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface JobStatus {
+  id: string;
+  request_id: string;
+  status: string;
+  step: string;
+  error: string | null;
+  created_at: string;
+}

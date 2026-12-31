@@ -1,0 +1,171 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, ApiError, getStoredToken, setStoredToken } from '../lib/api';
+import type { AuditEvent, RequestSummary, User } from '../types/api';
+
+interface Toast {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
+
+interface WorkspaceContextValue {
+  user: User | null;
+  requests: RequestSummary[];
+  activeRequest: RequestSummary | null;
+  activeRequestId: string | null;
+  auditEvents: AuditEvent[];
+  loading: boolean;
+  error: string | null;
+  searchQuery: string;
+  demoPanelOpen: boolean;
+  setSearchQuery: (q: string) => void;
+  setDemoPanelOpen: (open: boolean) => void;
+  selectRequest: (id: string) => void;
+  refreshWorkspace: (preferredId?: string) => Promise<void>;
+  resetDemoProject: () => Promise<void>;
+  pushToast: (type: Toast['type'], message: string) => void;
+  toasts: Toast[];
+  dismissToast: (id: string) => void;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
+const ACTIVE_REQ_KEY = 'scopepilot_active_request';
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [requests, setRequests] = useState<RequestSummary[]>([]);
+  const [activeRequestId, setActiveRequestId] = useState<string | null>(
+    localStorage.getItem(ACTIVE_REQ_KEY),
+  );
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [demoPanelOpen, setDemoPanelOpen] = useState(true);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (type: Toast['type'], message: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+      window.setTimeout(() => dismissToast(id), 4200);
+    },
+    [dismissToast],
+  );
+
+  const ensureSession = useCallback(async () => {
+    if (!getStoredToken()) {
+      const res = await api.demoSession();
+      setStoredToken(res.access_token);
+      setUser(res.user);
+      return;
+    }
+    try {
+      await api.listRequests();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        const res = await api.demoSession();
+        setStoredToken(res.access_token);
+        setUser(res.user);
+      } else {
+        throw err;
+      }
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(
+    async (preferredId?: string) => {
+      setError(null);
+      try {
+        await ensureSession();
+        const [reqs, audits] = await Promise.all([api.listRequests(), api.listAudit()]);
+        setRequests(reqs);
+        setAuditEvents(audits);
+
+        if (!user) {
+          // Ensure user label is populated even when reusing stored token
+          const res = await api.demoSession();
+          setStoredToken(res.access_token);
+          setUser(res.user);
+        }
+
+        const chosen =
+          preferredId && reqs.some((r) => r.id === preferredId)
+            ? preferredId
+            : activeRequestId && reqs.some((r) => r.id === activeRequestId)
+              ? activeRequestId
+              : reqs[0]?.id || null;
+
+        setActiveRequestId(chosen);
+        if (chosen) localStorage.setItem(ACTIVE_REQ_KEY, chosen);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to load workspace.';
+        setError(msg);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeRequestId, ensureSession, user],
+  );
+
+  useEffect(() => {
+    refreshWorkspace();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectRequest = useCallback((id: string) => {
+    setActiveRequestId(id);
+    localStorage.setItem(ACTIVE_REQ_KEY, id);
+  }, []);
+
+  const resetDemoProject = useCallback(async () => {
+    try {
+      setLoading(true);
+      const demo = await api.resetDemo();
+      await refreshWorkspace(demo.id);
+      pushToast('success', 'Hearth & Crumb Bakery demo reset to initial state.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to reset demo project.');
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast, refreshWorkspace]);
+
+  const activeRequest = requests.find((r) => r.id === activeRequestId) || requests[0] || null;
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        user,
+        requests,
+        activeRequest,
+        activeRequestId: activeRequest?.id || null,
+        auditEvents,
+        loading,
+        error,
+        searchQuery,
+        demoPanelOpen,
+        setSearchQuery,
+        setDemoPanelOpen,
+        selectRequest,
+        refreshWorkspace,
+        resetDemoProject,
+        pushToast,
+        toasts,
+        dismissToast,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) throw new Error('useWorkspace must be used inside WorkspaceProvider');
+  return ctx;
+}

@@ -1,0 +1,170 @@
+import type {
+  AuditEvent,
+  BriefData,
+  DecisionsWorkspace,
+  Finding,
+  JobStatus,
+  RequestSummary,
+  ScopeChange,
+  ScopeVersion,
+  TokenResponse,
+} from '../types/api';
+
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string) || '/api/v1';
+const TOKEN_KEY = 'scopepilot_token';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let resp: Response;
+  try {
+    resp = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', 'Unable to reach ScopePilot API server. Verify the backend is running.');
+  }
+
+  if (resp.status === 204) {
+    return undefined as T;
+  }
+
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = await resp.json();
+  } catch {
+    body = null;
+  }
+
+  if (!resp.ok) {
+    const code = typeof body?.code === 'string' ? body.code : 'api_error';
+    const message = typeof body?.message === 'string' ? body.message : `Request failed (${resp.status})`;
+    const details = (body?.details as Record<string, unknown>) || {};
+    throw new ApiError(resp.status, code, message, details);
+  }
+
+  return body as T;
+}
+
+export const api = {
+  demoSession: () => request<TokenResponse>('/auth/demo', { method: 'POST' }),
+  resetDemo: () => request<RequestSummary>('/demo/reset', { method: 'POST' }),
+  health: () => request<{ status: string; database: string; llm_configured: boolean }>('/health'),
+
+  listRequests: () => request<RequestSummary[]>('/requests'),
+  getRequest: (id: string) => request<RequestSummary>(`/requests/${id}`),
+  createRequest: (payload: { title?: string; client_name?: string; text: string; profile: string }) =>
+    request<{ id: string; title: string; text_hash: string; profile: string; status: string }>('/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteRequest: (id: string) => request<void>(`/requests/${id}`, { method: 'DELETE' }),
+  analyseRequest: (id: string) => request<JobStatus>(`/requests/${id}/analyse`, { method: 'POST' }),
+
+  listFindings: (requestId: string) => request<Finding[]>(`/requests/${requestId}/findings`),
+  addManualFinding: (
+    requestId: string,
+    payload: { type: string; status: string; statement: string; explanation?: string; quote?: string },
+  ) =>
+    request<Finding>(`/requests/${requestId}/findings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reviewFinding: (
+    findingId: string,
+    payload: {
+      action: 'confirm' | 'edit' | 'dismiss' | 'reject' | 'reopen';
+      row_version: number;
+      statement?: string;
+      explanation?: string;
+      status?: string;
+      type?: string;
+    },
+  ) =>
+    request<Finding>(`/findings/${findingId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getDecisions: (requestId: string) => request<DecisionsWorkspace>(`/requests/${requestId}/decisions`),
+  updateDecision: (
+    decisionId: string,
+    payload: { action: 'answer' | 'dismiss' | 'reopen'; answer?: string; row_version: number },
+  ) =>
+    request<DecisionsWorkspace>(`/decisions/${decisionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getBrief: (requestId: string) => request<BriefData>(`/requests/${requestId}/brief`),
+  approveBaseline: (
+    requestId: string,
+    payload: {
+      title?: string;
+      objective?: string;
+      assumptions?: string[];
+      non_functional_requirements?: string[];
+      confirm: boolean;
+    },
+  ) =>
+    request<ScopeVersion>(`/requests/${requestId}/baselines`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listVersions: (requestId: string) => request<ScopeVersion[]>(`/requests/${requestId}/versions`),
+
+  listChanges: (requestId: string) => request<ScopeChange[]>(`/requests/${requestId}/changes`),
+  compareFollowup: (baselineId: string, message: string) =>
+    request<ScopeChange[]>(`/baselines/${baselineId}/compare`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+  reviewChange: (
+    changeId: string,
+    payload: { verdict: 'accepted' | 'rejected' | 'deferred' | 'proposed'; rationale?: string; row_version: number },
+  ) =>
+    request<ScopeChange>(`/changes/${changeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  applyChanges: (requestId: string, changeIds: string[], summary?: string) =>
+    request<ScopeVersion>('/changes/apply', {
+      method: 'POST',
+      body: JSON.stringify({ request_id: requestId, change_ids: changeIds, summary }),
+    }),
+
+  listAudit: (requestId?: string) =>
+    request<AuditEvent[]>(requestId ? `/audit?request_id=${encodeURIComponent(requestId)}` : '/audit'),
+};
