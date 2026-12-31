@@ -695,6 +695,24 @@ def approve_baseline(
             for v in payload.non_functional_requirements
             if v.strip()
         ]
+    if payload.acceptance_criteria is not None:
+        normalized_ac = []
+        for ac in payload.acceptance_criteria:
+            g = (ac.given_text or "").strip() or "To be confirmed"
+            w = (ac.when_text or "").strip() or "To be confirmed"
+            t = (ac.then_text or "").strip() or "To be confirmed"
+            has_tbc = any("to be confirmed" in part.lower() for part in (g, w, t))
+            normalized_ac.append(
+                {
+                    "finding_id": ac.finding_id,
+                    "finding_code": ac.finding_code,
+                    "given_text": g,
+                    "when_text": w,
+                    "then_text": t,
+                    "status": "to_be_confirmed" if has_tbc else (ac.status or "confirmed"),
+                }
+            )
+        brief["acceptance_criteria"] = normalized_ac
 
     # Mark any previous approved versions as superseded (never deleted or overwritten!)
     prev_versions = db.scalars(
@@ -797,7 +815,26 @@ def compare_followup(
         _err("not_found", "Approved baseline version not found.", status.HTTP_404_NOT_FOUND)
     req = _get_owned_request(db, base.request_id, user.id)
 
-    diffs = compare_message_to_baseline(payload.message, base.items or {})
+    deliverables = db.scalars(
+        select(Deliverable).where(Deliverable.request_id == req.id).order_by(Deliverable.code)
+    ).all()
+    decisions = db.scalars(
+        select(Decision).where(Decision.request_id == req.id)
+    ).all()
+    dec_code_by_id = {d.id: d.code for d in decisions}
+    del_ids = [dl.id for dl in deliverables]
+    dependencies = (
+        db.scalars(select(Dependency).where(Dependency.deliverable_id.in_(del_ids))).all()
+        if del_ids
+        else []
+    )
+    diffs = compare_message_to_baseline(
+        payload.message,
+        base.items or {},
+        deliverables=deliverables,
+        dependencies=dependencies,
+        dec_code_by_id=dec_code_by_id,
+    )
     created: list[ScopeChange] = []
     for d in diffs:
         ch = ScopeChange(
@@ -850,6 +887,13 @@ def review_change(
     before = {"verdict": ch.verdict, "rationale": ch.rationale}
     ch.verdict = payload.verdict
     ch.rationale = payload.rationale.strip() if payload.rationale else None
+    if payload.timeline_note is not None or payload.budget_note is not None:
+        updated_evidence = dict(ch.evidence or {})
+        if payload.timeline_note is not None:
+            updated_evidence["timeline_note"] = payload.timeline_note.strip()
+        if payload.budget_note is not None:
+            updated_evidence["budget_note"] = payload.budget_note.strip()
+        ch.evidence = updated_evidence
     ch.row_version += 1
 
     log_audit(

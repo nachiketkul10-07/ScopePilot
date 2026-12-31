@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   Edit3,
+  History,
   Plus,
   Quote,
   RotateCcw,
@@ -12,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { Finding } from '../types/api';
+import type { AuditEvent, Finding } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -25,6 +26,7 @@ export function EvidenceReviewPage() {
   const highlightCode = searchParams.get('highlight');
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterTab>('all');
@@ -47,8 +49,12 @@ export function EvidenceReviewPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.listFindings(activeRequest.id);
+      const [data, events] = await Promise.all([
+        api.listFindings(activeRequest.id),
+        api.listAudit(activeRequest.id).catch(() => [] as AuditEvent[]),
+      ]);
       setFindings(data);
+      setAuditEvents(events);
       if (data.length > 0 && !selectedId) {
         setSelectedId(data[0].id);
       }
@@ -77,6 +83,12 @@ export function EvidenceReviewPage() {
   }, [highlightCode, findings]);
 
   const selectedFinding = findings.find((f) => f.id === selectedId) || null;
+  const selectedHistory = useMemo(() => {
+    if (!selectedFinding) return [];
+    return auditEvents.filter(
+      (ev) => ev.entity === 'finding' && ev.entity_id === selectedFinding.id,
+    );
+  }, [auditEvents, selectedFinding]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -108,6 +120,9 @@ export function EvidenceReviewPage() {
       });
       setFindings((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       if (action === 'edit') setEditingId(null);
+      if (activeRequest) {
+        api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
+      }
       await refreshWorkspace(activeRequest?.id);
       pushToast('success', `${updated.code} marked ${updated.review_state}.`);
     } catch (err) {
@@ -138,6 +153,7 @@ export function EvidenceReviewPage() {
       setSelectedId(created.id);
       setManualForm({ type: 'feature', status: 'confirmed', statement: '', explanation: '', quote: '' });
       setShowAddForm(false);
+      api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
       await refreshWorkspace(activeRequest.id);
       pushToast('success', `Added ${created.code} manually.`);
     } catch (err) {
@@ -365,6 +381,73 @@ export function EvidenceReviewPage() {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Traceability Chain & Review History */}
+            {selectedFinding && (
+              <div className="mt-2 pt-3 border-t border-line flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                  <span className="px-1.5 py-0.5 rounded bg-canvas border border-line text-navy font-semibold">
+                    {selectedFinding.spans.length > 0
+                      ? `Span [${selectedFinding.spans[0].start_pos}:${selectedFinding.spans[0].end_pos}]`
+                      : 'No span'}
+                  </span>
+                  <span className="text-ink-muted">→</span>
+                  <span className="px-1.5 py-0.5 rounded bg-teal-tint border border-teal-border text-teal-dark font-semibold">
+                    {selectedFinding.code}
+                  </span>
+                  <span className="text-ink-muted">→</span>
+                  <span className="px-1.5 py-0.5 rounded bg-canvas border border-line text-navy capitalize">
+                    {selectedFinding.review_state}
+                  </span>
+                  <span className="text-ink-muted">→</span>
+                  <Link
+                    to="/app/brief"
+                    className="px-1.5 py-0.5 rounded bg-canvas border border-line text-teal-dark hover:border-teal transition-colors"
+                  >
+                    Brief
+                  </Link>
+                  <Link
+                    to="/app/decisions"
+                    className="px-1.5 py-0.5 rounded bg-canvas border border-line text-teal-dark hover:border-teal transition-colors"
+                  >
+                    Decisions
+                  </Link>
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-navy mb-1.5">
+                    <History className="w-3 h-3 text-teal" />
+                    <span>Review History ({selectedHistory.length})</span>
+                  </div>
+                  {selectedHistory.length === 0 ? (
+                    <div className="text-[11px] text-ink-muted bg-canvas border border-line rounded-lg px-2.5 py-2">
+                      Initial extraction ({selectedFinding.basis}) — no human review edits recorded yet.
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
+                      {selectedHistory.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-lg bg-canvas border border-line px-2.5 py-1.5 text-[11px] flex flex-col gap-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-navy">{ev.summary}</span>
+                            <span className="font-mono text-[9px] text-ink-muted shrink-0">
+                              {new Date(ev.created_at).toLocaleString()}
+                            </span>
+                          </div>
+                          {Boolean(ev.before?.review_state && ev.after?.review_state) && (
+                            <div className="font-mono text-[10px] text-ink-muted">
+                              {String(ev.before?.review_state)} → <span className="text-teal-dark font-semibold">{String(ev.after?.review_state)}</span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

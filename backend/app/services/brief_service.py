@@ -4,6 +4,26 @@ from sqlalchemy.orm import Session
 
 from app.models import Decision, Deliverable, Finding, RequestRecord, ScopeVersion
 
+CLIENT_QUESTION_CAP = 3
+
+
+def _default_assumptions_for_profile(profile: str | None) -> List[str]:
+    key = (profile or "general").lower()
+    if key in {"ecommerce", "cake_ecommerce"}:
+        return [
+            "Client supplies verified product pricing, descriptions, allergen/spec details, and final photography unless added to scope.",
+            "English-language storefront in MVP; multi-language support is out of scope unless requested via change review.",
+        ]
+    if key == "booking":
+        return [
+            "Client supplies service catalog details, operating hours, availability rules, and cancellation policy text.",
+            "English-language booking flow in MVP; external calendar/CRM sync is out of scope unless approved.",
+        ]
+    return [
+        "Client supplies verified brand copy, pricing details, and final media assets unless explicitly added to scope.",
+        "English-language MVP scope; third-party integrations and multi-language support require explicit approval.",
+    ]
+
 
 def build_brief_payload(db: Session, req: RequestRecord) -> Dict[str, Any]:
     findings = db.scalars(
@@ -51,64 +71,74 @@ def build_brief_payload(db: Session, req: RequestRecord) -> Dict[str, Any]:
 
     non_functional = [
         {"label": "Responsive web support", "value": "Works smoothly on desktop and mobile viewports (360px+)"},
-        {"label": "Reliability & security", "value": "HTTPS checkout, validated inputs, and error recovery states"},
+        {"label": "Reliability & security", "value": "HTTPS, validated inputs, and explicit error recovery states"},
         {"label": "Performance & maintainability", "value": "To be confirmed (target page load & traffic SLA)"},
     ]
 
-    assumptions = [
-        "Client supplies verified cake pricing, descriptions, and final photography unless added to scope.",
-        "English-language storefront in MVP; multi-language support is out of scope unless requested via change order.",
-    ]
+    assumptions = _default_assumptions_for_profile(req.profile)
 
-    unresolved_questions: List[Dict[str, Any]] = []
+    # Prioritize consequential decisions first, then unclear/missing findings.
+    # Doc Sec 06: initial client clarification set is capped at 3 questions.
+    all_open_questions: List[Dict[str, Any]] = []
     for d in decisions:
         if d.review_state != "answered" and d.review_state not in {"dismissed", "not_applicable"}:
-            unresolved_questions.append(
+            all_open_questions.append(
                 {
                     "id": d.id,
                     "code": d.code,
+                    "kind": "decision",
                     "question": d.question,
                     "why_it_matters": d.why_it_matters,
                     "status": "To be confirmed",
                 }
             )
     for f in unclear_or_missing:
-        unresolved_questions.append(
+        all_open_questions.append(
             {
                 "id": f.id,
                 "code": f.code,
+                "kind": "finding",
                 "question": f"Clarify: {f.statement}",
                 "why_it_matters": f.explanation or "Unresolved requirement extracted from client message.",
                 "status": "To be confirmed",
             }
         )
 
-    # Acceptance criteria strictly grounded in findings (FR-12)
+    client_clarification_top3 = all_open_questions[:CLIENT_QUESTION_CAP]
+    deferred_open_questions = all_open_questions[CLIENT_QUESTION_CAP:]
+
+    # Acceptance criteria strictly grounded in reviewed findings (Doc Sec 08).
+    # Unclear/missing/incomplete criteria remain explicitly marked "To be confirmed".
     acceptance_criteria: List[Dict[str, Any]] = []
     for f in active_findings:
         if f.type in {"objective", "feature", "deliverable"}:
+            lower_stmt = f.statement.lower()
             if f.status == "confirmed" or f.review_state == "confirmed":
-                if "order" in f.statement.lower():
-                    given = "A customer is browsing the bakery website"
-                    when_t = "They select a cake and proceed to submit an order"
-                    then_t = "The order details are captured accurately according to the approved workflow"
-                elif "pay" in f.statement.lower():
+                if "order" in lower_stmt:
+                    given = "A customer is browsing the application"
+                    when_t = "They select items and proceed to submit an order"
+                    then_t = "The order details are recorded according to the approved workflow"
+                elif "pay" in lower_stmt:
                     pay_dec = next((d for d in decisions if d.code == "D-01"), None)
                     if pay_dec and pay_dec.answer == "on_submit":
                         then_t = "Payment is captured immediately upon order submission and a confirmation receipt is shown"
                     elif pay_dec and pay_dec.answer == "after_approval":
-                        then_t = "The order is marked Pending Approval and a payment link is issued once the bakery approves"
+                        then_t = "The order is marked Pending Approval and a payment link is issued once approved"
                     else:
                         then_t = "To be confirmed (depends on Decision D-01: payment timing)"
-                    given = "A customer reaches checkout with a valid cake order"
+                    given = "A customer reaches checkout with a valid request"
                     when_t = "They initiate online payment"
+                elif "book" in lower_stmt or "schedule" in lower_stmt or "appointment" in lower_stmt:
+                    given = "A visitor selects an available slot"
+                    when_t = "They submit a booking request"
+                    then_t = "To be confirmed (confirm instant confirmation vs manual approval)"
                 else:
-                    given = "A customer uses the relevant application feature"
+                    given = "An authenticated or guest user accesses the relevant flow"
                     when_t = f"They interact with: {f.statement}"
-                    then_t = "The system responds accurately per the approved specification"
-                status = "confirmed" if "To be confirmed" not in then_t else "to_be_confirmed"
+                    then_t = "The system behaves per the approved specification"
+                status = "confirmed" if "to be confirmed" not in then_t.lower() else "to_be_confirmed"
             else:
-                given = "A customer or bakery owner uses the site"
+                given = "A user accesses the relevant flow"
                 when_t = f"Requirement {f.code} ({f.statement}) applies"
                 then_t = "To be confirmed"
                 status = "to_be_confirmed"
@@ -165,11 +195,13 @@ def build_brief_payload(db: Session, req: RequestRecord) -> Dict[str, Any]:
         "non_functional_requirements": non_functional,
         "constraints": constraints,
         "assumptions": assumptions,
-        "unresolved_questions": unresolved_questions[:12],
+        "unresolved_questions": client_clarification_top3,
+        "deferred_open_questions": deferred_open_questions,
+        "client_question_cap": CLIENT_QUESTION_CAP,
         "decisions": decision_rows,
         "deliverables": deliverable_rows,
         "acceptance_criteria": acceptance_criteria,
-        "open_item_count": len(unresolved_questions),
+        "open_item_count": len(all_open_questions),
         "latest_version_number": latest.number if latest else None,
         "latest_version_id": latest.id if latest else None,
         "latest_version_status": latest.status if latest else None,

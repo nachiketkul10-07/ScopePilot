@@ -207,6 +207,15 @@ class AcceptanceCriterionOut(BaseModel):
     status: str
 
 
+class AcceptanceCriterionInput(BaseModel):
+    finding_id: Optional[str] = None
+    finding_code: Optional[str] = None
+    given_text: str = Field(max_length=1000)
+    when_text: str = Field(max_length=1000)
+    then_text: str = Field(max_length=1000)
+    status: Optional[str] = Field(default=None, pattern="^(confirmed|to_be_confirmed)$")
+
+
 class BriefOut(BaseModel):
     request_id: str
     project_title: str
@@ -218,6 +227,8 @@ class BriefOut(BaseModel):
     constraints: List[dict[str, Any]]
     assumptions: List[str]
     unresolved_questions: List[dict[str, Any]]
+    deferred_open_questions: List[dict[str, Any]] = Field(default_factory=list)
+    client_question_cap: int = 3
     decisions: List[dict[str, Any]]
     deliverables: List[dict[str, Any]]
     acceptance_criteria: List[AcceptanceCriterionOut]
@@ -232,6 +243,7 @@ class BaselineApproveRequest(BaseModel):
     objective: Optional[str] = Field(default=None, max_length=2000)
     assumptions: Optional[List[str]] = None
     non_functional_requirements: Optional[List[str]] = None
+    acceptance_criteria: Optional[List[AcceptanceCriterionInput]] = None
     items: Optional[List[str]] = None  # finding IDs
     confirm: bool = True
 
@@ -279,6 +291,8 @@ class ScopeChangeOut(BaseModel):
 class ChangeVerdictPatch(BaseModel):
     verdict: str = Field(pattern="^(accepted|rejected|deferred|proposed)$")
     rationale: Optional[str] = Field(default=None, max_length=1000)
+    timeline_note: Optional[str] = Field(default=None, max_length=500)
+    budget_note: Optional[str] = Field(default=None, max_length=500)
     row_version: int = Field(ge=1)
 
 

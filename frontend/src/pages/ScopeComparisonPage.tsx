@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   Clock,
+  GitBranch,
   GitCompare,
   Layers,
   Loader2,
+  Quote,
+  ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -16,7 +20,22 @@ import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
-const SAMPLE_FOLLOWUP = 'Please also add home delivery.';
+const SAMPLE_FOLLOWUP = 'Please also add home delivery and cash on delivery payment.';
+
+function renderHighlightedFollowup(message: string, quote?: string, start?: number, end?: number, isValid?: boolean) {
+  if (!isValid || !quote || start === undefined || end === undefined || end <= start || end > message.length) {
+    return <span>{message}</span>;
+  }
+  return (
+    <>
+      <span>{message.slice(0, start)}</span>
+      <mark className="rounded px-1 py-0.5 bg-teal-tint text-navy ring-1 ring-teal font-medium">
+        {message.slice(start, end)}
+      </mark>
+      <span>{message.slice(end)}</span>
+    </>
+  );
+}
 
 export function ScopeComparisonPage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
@@ -28,6 +47,8 @@ export function ScopeComparisonPage() {
   const [applying, setApplying] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rationaleMap, setRationaleMap] = useState<Record<string, string>>({});
+  const [timelineMap, setTimelineMap] = useState<Record<string, string>>({});
+  const [budgetMap, setBudgetMap] = useState<Record<string, string>>({});
 
   const loadData = useCallback(async () => {
     if (!activeRequest) return;
@@ -74,7 +95,9 @@ export function ScopeComparisonPage() {
     try {
       const updated = await api.reviewChange(ch.id, {
         verdict,
-        rationale: rationaleMap[ch.id] || undefined,
+        rationale: rationaleMap[ch.id] ?? ch.rationale ?? undefined,
+        timeline_note: timelineMap[ch.id] ?? ch.evidence?.timeline_note ?? '',
+        budget_note: budgetMap[ch.id] ?? ch.evidence?.budget_note ?? '',
         row_version: ch.row_version,
       });
       setChanges((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
@@ -100,7 +123,7 @@ export function ScopeComparisonPage() {
         unappliedAccepted.map((c) => c.id),
       );
       await loadData();
-      await refreshWorkspace(activeRequest.id);
+      await refreshWorkspace(activeRequest?.id);
       pushToast('success', `Created immutable Baseline v${newVer.number} from accepted changes!`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to apply changes.');
@@ -117,9 +140,9 @@ export function ScopeComparisonPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-navy tracking-tight">Scope Comparison</h1>
+          <h1 className="text-2xl font-bold text-navy tracking-tight">Scope Impact Simulator</h1>
           <p className="text-sm text-ink-muted mt-0.5">
-            Compare follow-up client requests against the approved baseline. Baselines are never modified silently.
+            Compare follow-up client requests against the approved baseline. Inspect affected deliverables, dependencies, and record manual impact notes — baselines never change silently.
           </p>
         </div>
         <Link
@@ -166,17 +189,21 @@ export function ScopeComparisonPage() {
                 className="inline-flex items-center gap-1 text-xs font-semibold text-teal-dark hover:text-navy"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Use “home delivery” follow-up</span>
+                <span>Use sample follow-up</span>
               </button>
             </div>
             <textarea
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={3}
-              placeholder="Paste a new client message (e.g. Please also add home delivery.)"
+              placeholder="Paste a new client message (e.g. Please also add home delivery and cash on delivery payment.)"
               className="w-full p-3 rounded-xl border border-line bg-canvas font-serif text-base text-navy focus:bg-white focus:border-teal"
             />
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-ink-muted inline-flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-teal" />
+                Neutral review only — no automatic price, duration, or blame claims.
+              </span>
               <button
                 type="submit"
                 disabled={comparing || !message.trim()}
@@ -207,91 +234,235 @@ export function ScopeComparisonPage() {
           )}
 
           {/* Diff Cards */}
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             {changes.length === 0 ? (
               <div className="bg-surface border border-line rounded-xl p-8 text-center text-sm text-ink-muted">
                 No follow-up messages compared yet. Paste a client message above to inspect proposed changes.
               </div>
             ) : (
-              changes.map((ch) => (
-                <div
-                  key={ch.id}
-                  className={`bg-surface rounded-2xl border p-5 shadow-card ${
-                    ch.kind === 'unchanged' ? 'border-line opacity-85' : 'border-line'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2">
-                      <StatusBadge variant={ch.kind} />
-                      {ch.applied_in_version && (
-                        <StatusBadge variant="approved" labelOverride={`Applied in v${ch.applied_in_version}`} />
-                      )}
-                    </div>
-                    <StatusBadge variant={ch.verdict} />
-                  </div>
+              changes.map((ch) => {
+                const affDels = ch.evidence?.affected_deliverables || [];
+                const affDeps = ch.evidence?.affected_dependencies || [];
+                const hasQuote = Boolean(ch.evidence?.quote);
+                const savedTimeline = timelineMap[ch.id] ?? ch.evidence?.timeline_note ?? '';
+                const savedBudget = budgetMap[ch.id] ?? ch.evidence?.budget_note ?? '';
 
-                  <h3 className="text-base font-bold text-navy">{ch.title}</h3>
-                  <p className="text-xs text-ink-muted mt-1">{ch.description}</p>
-
-                  {ch.evidence?.quote && (
-                    <div className="mt-2.5 p-2.5 rounded-lg bg-canvas border border-line text-xs font-serif italic text-navy">
-                      Source quote: “{ch.evidence.quote}”
+                return (
+                  <div
+                    key={ch.id}
+                    className={`bg-surface rounded-2xl border p-5 shadow-card ${
+                      ch.kind === 'unchanged' ? 'border-line opacity-85' : 'border-line'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge variant={ch.kind} />
+                        {ch.applied_in_version && (
+                          <StatusBadge variant="approved" labelOverride={`Applied in v${ch.applied_in_version}`} />
+                        )}
+                      </div>
+                      <StatusBadge variant={ch.verdict} />
                     </div>
-                  )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-xs">
-                    <div className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <span className="font-mono text-[10px] text-ink-muted block mb-0.5">BASELINE</span>
-                      <span className="text-ink">{ch.before_text || '—'}</span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-teal-tint/40 border border-teal-border">
-                      <span className="font-mono text-[10px] text-teal-dark block mb-0.5">PROPOSED</span>
-                      <span className="text-navy font-medium">{ch.after_text || '—'}</span>
-                    </div>
-                  </div>
+                    <h3 className="text-base font-bold text-navy">{ch.title}</h3>
+                    <p className="text-xs text-ink-muted mt-1">{ch.description}</p>
 
-                  {ch.kind !== 'unchanged' && !ch.applied_in_version && (
-                    <div className="mt-4 pt-3 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <input
-                        type="text"
-                        placeholder="Optional rationale for this verdict..."
-                        value={rationaleMap[ch.id] ?? ch.rationale ?? ''}
-                        onChange={(e) => setRationaleMap((p) => ({ ...p, [ch.id]: e.target.value }))}
-                        className="flex-1 h-8 px-3 rounded-lg border border-line bg-canvas text-xs text-navy"
-                      />
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={busyId === ch.id}
-                          onClick={() => handleVerdict(ch, 'accepted')}
-                          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-confirmed-bg border border-confirmed-border text-confirmed-text text-xs font-semibold hover:bg-confirmed hover:text-white transition-colors"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Accept</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === ch.id}
-                          onClick={() => handleVerdict(ch, 'deferred')}
-                          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-unclear-bg border border-unclear-border text-unclear-text text-xs font-semibold"
-                        >
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>Defer</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === ch.id}
-                          onClick={() => handleVerdict(ch, 'rejected')}
-                          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-missing-bg border border-missing-border text-missing-text text-xs font-semibold"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Reject</span>
-                        </button>
+                    {/* Highlighted Follow-up Message & Exact Quote */}
+                    {hasQuote && (
+                      <div className="mt-3 p-3 rounded-xl bg-canvas border border-line flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-ink-muted">
+                          <span className="inline-flex items-center gap-1 text-teal-dark font-semibold uppercase">
+                            <Quote className="w-3 h-3" />
+                            Follow-up message evidence
+                          </span>
+                          {ch.evidence?.is_valid ? (
+                            <span className="text-confirmed-text bg-confirmed-bg border border-confirmed-border px-1.5 py-0.5 rounded">
+                              Verbatim [{ch.evidence.start_pos}:{ch.evidence.end_pos}]
+                            </span>
+                          ) : (
+                            <span className="text-unclear-text bg-unclear-bg border border-unclear-border px-1.5 py-0.5 rounded">
+                              Unverified span
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-serif italic text-navy leading-relaxed">
+                          “{renderHighlightedFollowup(
+                            ch.message,
+                            ch.evidence?.quote,
+                            ch.evidence?.start_pos,
+                            ch.evidence?.end_pos,
+                            ch.evidence?.is_valid,
+                          )}”
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Side-by-side Before vs After */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-xs">
+                      <div className="p-3 rounded-xl bg-canvas border border-line">
+                        <span className="font-mono text-[10px] font-semibold text-ink-muted block mb-1">
+                          BEFORE (BASELINE)
+                        </span>
+                        <span className="text-ink leading-relaxed">{ch.before_text || '—'}</span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-teal-tint/40 border border-teal-border">
+                        <span className="font-mono text-[10px] font-semibold text-teal-dark block mb-1">
+                          AFTER (PROPOSED CHANGE)
+                        </span>
+                        <span className="text-navy font-medium leading-relaxed">{ch.after_text || '—'}</span>
                       </div>
                     </div>
-                  )}
-                </div>
-              ))
+
+                    {/* Affected Deliverables & Dependencies */}
+                    {(affDels.length > 0 || affDeps.length > 0) && (
+                      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-line flex flex-col gap-2.5">
+                        {affDels.length > 0 && (
+                          <div>
+                            <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-navy mb-1.5">
+                              Affected Deliverables ({affDels.length})
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {affDels.map((dl) => (
+                                <Link
+                                  key={dl.id}
+                                  to="/app/decisions"
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-line text-xs hover:border-teal transition-colors"
+                                  title="Inspect deliverable readiness in Decision Workspace"
+                                >
+                                  <span className="font-mono text-[10px] font-semibold text-teal-dark">{dl.code}</span>
+                                  <span className="font-medium text-navy">{dl.name}</span>
+                                  <StatusBadge variant={dl.readiness} />
+                                </Link>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {affDeps.length > 0 && (
+                          <div>
+                            <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-navy mb-1.5 flex items-center gap-1">
+                              <GitBranch className="w-3 h-3 text-teal" />
+                              Linked Dependencies ({affDeps.length})
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                              {affDeps.map((dep, i) => (
+                                <div
+                                  key={`${dep.decision_code}-${dep.deliverable_code}-${i}`}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-surface border border-line rounded-lg px-2.5 py-1.5"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <Link
+                                      to="/app/decisions"
+                                      className="font-mono text-[10px] font-semibold text-teal-dark bg-teal-tint px-1.5 py-0.5 rounded hover:underline"
+                                    >
+                                      {dep.decision_code}
+                                    </Link>
+                                    <span className="text-ink-muted">→</span>
+                                    <span className="font-medium text-navy">{dep.deliverable_name}</span>
+                                    <span className="text-ink-muted hidden sm:inline">— {dep.effect_summary}</span>
+                                  </div>
+                                  <span
+                                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                      dep.basis === 'ai'
+                                        ? 'bg-unclear-bg text-unclear-text border-unclear-border'
+                                        : 'bg-slate-100 text-navy border-line'
+                                    }`}
+                                  >
+                                    {dep.basis === 'ai' ? 'AI (unverified)' : `${dep.basis} · ${dep.rule_version}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Manual Freelancer Impact Notes (Timeline / Budget) */}
+                    {ch.kind !== 'unchanged' && (
+                      <div className="mt-3 pt-3 border-t border-line flex flex-col gap-2.5">
+                        <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                          <AlertTriangle className="w-3.5 h-3.5 text-unclear shrink-0" />
+                          <span>
+                            {ch.evidence?.impact_prompt ||
+                              'Add manual timeline/budget impact notes — never auto-calculated without project-specific inputs.'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase text-ink-muted mb-1">
+                              Manual Timeline Impact (optional)
+                            </label>
+                            <input
+                              type="text"
+                              disabled={Boolean(ch.applied_in_version)}
+                              placeholder="e.g. +3 days pending courier API details"
+                              value={savedTimeline}
+                              onChange={(e) => setTimelineMap((p) => ({ ...p, [ch.id]: e.target.value }))}
+                              className="w-full h-8 px-3 rounded-lg border border-line bg-canvas text-xs text-navy disabled:opacity-70"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase text-ink-muted mb-1">
+                              Manual Budget / Effort Impact (optional)
+                            </label>
+                            <input
+                              type="text"
+                              disabled={Boolean(ch.applied_in_version)}
+                              placeholder="e.g. To be quoted after zone rules confirmed"
+                              value={savedBudget}
+                              onChange={(e) => setBudgetMap((p) => ({ ...p, [ch.id]: e.target.value }))}
+                              className="w-full h-8 px-3 rounded-lg border border-line bg-canvas text-xs text-navy disabled:opacity-70"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {ch.kind !== 'unchanged' && !ch.applied_in_version && (
+                      <div className="mt-3 pt-3 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <input
+                          type="text"
+                          placeholder="Optional rationale for this verdict..."
+                          value={rationaleMap[ch.id] ?? ch.rationale ?? ''}
+                          onChange={(e) => setRationaleMap((p) => ({ ...p, [ch.id]: e.target.value }))}
+                          className="flex-1 h-8 px-3 rounded-lg border border-line bg-canvas text-xs text-navy"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyId === ch.id}
+                            onClick={() => handleVerdict(ch, 'accepted')}
+                            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-confirmed-bg border border-confirmed-border text-confirmed-text text-xs font-semibold hover:bg-confirmed hover:text-white transition-colors"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Accept</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === ch.id}
+                            onClick={() => handleVerdict(ch, 'deferred')}
+                            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-unclear-bg border border-unclear-border text-unclear-text text-xs font-semibold"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Defer</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === ch.id}
+                            onClick={() => handleVerdict(ch, 'rejected')}
+                            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-missing-bg border border-missing-border text-missing-text text-xs font-semibold"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </>

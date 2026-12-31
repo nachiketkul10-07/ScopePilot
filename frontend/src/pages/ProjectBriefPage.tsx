@@ -5,29 +5,43 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileCheck2,
   Loader2,
+  Plus,
   Printer,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { BriefData } from '../types/api';
+import type { AcceptanceCriterion, BriefData } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+
+function computeCriterionStatus(ac: AcceptanceCriterion): 'confirmed' | 'to_be_confirmed' {
+  const fields = [ac.given_text, ac.when_text, ac.then_text].map((s) => (s || '').trim().toLowerCase());
+  if (fields.some((f) => !f || f.includes('to be confirmed'))) {
+    return 'to_be_confirmed';
+  }
+  return 'confirmed';
+}
 
 export function ProjectBriefPage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
   const [brief, setBrief] = useState<BriefData | null>(null);
   const [objective, setObjective] = useState('');
   const [assumptionsText, setAssumptionsText] = useState('');
+  const [criteria, setCriteria] = useState<AcceptanceCriterion[]>([]);
   const [title, setTitle] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [approving, setApproving] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
+  const [showDeferred, setShowDeferred] = useState(false);
 
   const loadBrief = useCallback(async () => {
     if (!activeRequest) return;
@@ -38,6 +52,12 @@ export function ProjectBriefPage() {
       setBrief(data);
       setObjective(data.objective);
       setAssumptionsText(data.assumptions.join('\n'));
+      setCriteria(
+        data.acceptance_criteria.map((ac) => ({
+          ...ac,
+          status: computeCriterionStatus(ac),
+        })),
+      );
       setTitle(`Scope Baseline v${(data.latest_version_number || 0) + 1}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load brief.');
@@ -50,6 +70,35 @@ export function ProjectBriefPage() {
     loadBrief();
   }, [loadBrief]);
 
+  const updateCriterion = (idx: number, field: 'given_text' | 'when_text' | 'then_text', value: string) => {
+    setCriteria((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const next = { ...item, [field]: value };
+        next.status = computeCriterionStatus(next);
+        return next;
+      }),
+    );
+  };
+
+  const addCriterion = () => {
+    setCriteria((prev) => [
+      ...prev,
+      {
+        finding_id: null,
+        finding_code: null,
+        given_text: '',
+        when_text: '',
+        then_text: 'To be confirmed',
+        status: 'to_be_confirmed',
+      },
+    ]);
+  };
+
+  const removeCriterion = (idx: number) => {
+    setCriteria((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleApprove = async () => {
     if (!activeRequest) return;
     setApproving(true);
@@ -61,6 +110,14 @@ export function ProjectBriefPage() {
           .split('\n')
           .map((s) => s.trim())
           .filter(Boolean),
+        acceptance_criteria: criteria.map((ac) => ({
+          finding_id: ac.finding_id ?? null,
+          finding_code: ac.finding_code ?? null,
+          given_text: ac.given_text.trim() || 'To be confirmed',
+          when_text: ac.when_text.trim() || 'To be confirmed',
+          then_text: ac.then_text.trim() || 'To be confirmed',
+          status: computeCriterionStatus(ac),
+        })),
         confirm: true,
       });
       setConfirmOpen(false);
@@ -111,15 +168,15 @@ export function ProjectBriefPage() {
       '## Deliverables',
       ...brief.deliverables.map((dl) => `- **${dl.name}** — ${dl.readiness.replace('_', ' ')}`),
       '',
-      '## Unresolved / To Be Confirmed',
+      `## Initial Client Clarification (Top ${brief.client_question_cap || 3})`,
       ...(brief.unresolved_questions.length
         ? brief.unresolved_questions.map((q) => `- **${q.code}:** ${q.question} *(To be confirmed)*`)
         : ['- None remaining.']),
       '',
       '## Acceptance Criteria',
-      ...brief.acceptance_criteria.map(
+      ...criteria.map(
         (ac, i) =>
-          `- **${ac.finding_code || `AC-${i + 1}`}:** Given ${ac.given_text}, when ${ac.when_text}, then ${ac.then_text}.`,
+          `- **${ac.finding_code || `AC-${i + 1}`} [${ac.status === 'confirmed' ? 'Confirmed' : 'To be confirmed'}]:** Given ${ac.given_text || 'To be confirmed'}, when ${ac.when_text || 'To be confirmed'}, then ${ac.then_text || 'To be confirmed'}.`,
       ),
     ];
     return lines.join('\n');
@@ -144,6 +201,9 @@ export function ProjectBriefPage() {
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to view its brief.</div>;
   }
 
+  const deferredQuestions = brief?.deferred_open_questions || [];
+  const questionCap = brief?.client_question_cap || 3;
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -155,7 +215,7 @@ export function ProjectBriefPage() {
             )}
           </div>
           <p className="text-sm text-ink-muted">
-            Edit scope summary and assumptions before explicit human approval. Unsupported items remain clearly marked “To be confirmed”.
+            Edit scope summary, assumptions, and Given–When–Then acceptance criteria before explicit human approval. Incomplete items stay marked “To be confirmed”.
           </p>
         </div>
 
@@ -235,14 +295,22 @@ export function ProjectBriefPage() {
                         <Link
                           to={`/app/evidence?highlight=${encodeURIComponent(item.code)}`}
                           className="font-mono text-xs text-confirmed-text underline decoration-dotted hover:text-teal mr-2"
-                          title={`Jump to ${item.code} in Evidence Review`}
+                          title={`Trace ${item.code} → source span & review history`}
                         >
                           {item.code}
                         </Link>
                         {item.raw_statement}
                       </div>
                       {item.quote && (
-                        <div className="text-xs font-serif italic text-ink-muted mt-0.5">Source: “{item.quote}”</div>
+                        <div className="text-xs font-serif italic text-ink-muted mt-0.5">
+                          Source:{' '}
+                          <Link
+                            to={`/app/evidence?highlight=${encodeURIComponent(item.code)}`}
+                            className="hover:text-teal underline decoration-dotted"
+                          >
+                            “{item.quote}”
+                          </Link>
+                        </div>
                       )}
                     </div>
                     <StatusBadge variant="confirmed" />
@@ -309,34 +377,105 @@ export function ProjectBriefPage() {
               />
             </div>
 
-            {/* Acceptance Criteria (Given-When-Then) */}
+            {/* Editable Acceptance Criteria (Given-When-Then) */}
             <div>
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-2.5">
-                Acceptance Criteria (Grounded Given–When–Then)
-              </h2>
-              <div className="flex flex-col gap-2.5">
-                {brief.acceptance_criteria.map((ac, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl bg-canvas border border-line text-xs flex flex-col gap-1">
-                    <div className="flex items-center justify-between mb-1">
-                      {ac.finding_code ? (
-                        <Link
-                          to={`/app/evidence?highlight=${encodeURIComponent(ac.finding_code)}`}
-                          className="font-mono text-[10px] font-semibold text-teal hover:underline"
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div>
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-navy">
+                    Acceptance Criteria (Editable Given–When–Then)
+                  </h2>
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    Any blank field or “To be confirmed” text stays flagged so incomplete criteria are never silently approved as testable.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addCriterion}
+                  className="no-print inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-line bg-canvas text-navy text-[11px] font-semibold hover:border-teal hover:bg-teal-tint/40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Criterion</span>
+                </button>
+              </div>
+              <div className="flex flex-col gap-3">
+                {criteria.map((ac, idx) => {
+                  const status = computeCriterionStatus(ac);
+                  return (
+                    <div
+                      key={`${ac.finding_code || 'custom'}-${idx}`}
+                      className={`p-3.5 rounded-xl border text-xs flex flex-col gap-2 ${
+                        status === 'confirmed'
+                          ? 'bg-canvas border-line'
+                          : 'bg-unclear-bg/35 border-unclear-border'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {ac.finding_code ? (
+                            <Link
+                              to={`/app/evidence?highlight=${encodeURIComponent(ac.finding_code)}`}
+                              className="font-mono text-[10px] font-semibold text-teal hover:underline"
+                              title={`Inspect ${ac.finding_code} source passage`}
+                            >
+                              {ac.finding_code}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-[10px] font-semibold text-teal-dark">
+                              AC-{idx + 1}
+                            </span>
+                          )}
+                          <StatusBadge variant={status} />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeCriterion(idx)}
+                          className="no-print text-ink-muted hover:text-missing-text transition-colors p-1 rounded"
+                          title="Remove criterion"
                         >
-                          {ac.finding_code}
-                        </Link>
-                      ) : (
-                        <span className="font-mono text-[10px] font-semibold text-teal-dark">
-                          AC-{idx + 1}
-                        </span>
-                      )}
-                      <StatusBadge variant={ac.status === 'confirmed' ? 'confirmed' : 'to_be_confirmed'} />
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <label className="flex items-center gap-2">
+                          <span className="w-12 font-semibold text-navy shrink-0">Given</span>
+                          <input
+                            type="text"
+                            value={ac.given_text}
+                            onChange={(e) => updateCriterion(idx, 'given_text', e.target.value)}
+                            placeholder="Precondition (or To be confirmed)"
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                          />
+                        </label>
+                        <label className="flex items-center gap-2">
+                          <span className="w-12 font-semibold text-navy shrink-0">When</span>
+                          <input
+                            type="text"
+                            value={ac.when_text}
+                            onChange={(e) => updateCriterion(idx, 'when_text', e.target.value)}
+                            placeholder="User or system action"
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                          />
+                        </label>
+                        <label className="flex items-center gap-2">
+                          <span className="w-12 font-semibold text-navy shrink-0">Then</span>
+                          <input
+                            type="text"
+                            value={ac.then_text}
+                            onChange={(e) => updateCriterion(idx, 'then_text', e.target.value)}
+                            placeholder="Expected outcome (or To be confirmed)"
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                          />
+                        </label>
+                      </div>
                     </div>
-                    <div><strong className="text-navy">Given:</strong> {ac.given_text}</div>
-                    <div><strong className="text-navy">When:</strong> {ac.when_text}</div>
-                    <div><strong className="text-navy">Then:</strong> {ac.then_text}</div>
+                  );
+                })}
+                {criteria.length === 0 && (
+                  <div className="text-xs text-ink-muted p-4 rounded-xl border border-dashed border-line text-center">
+                    No acceptance criteria yet. Add one manually or confirm findings first.
                   </div>
-                ))}
+                )}
               </div>
             </div>
           </div>
@@ -347,29 +486,50 @@ export function ProjectBriefPage() {
               <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-3">Decisions</h2>
               <div className="flex flex-col gap-2.5">
                 {brief.decisions.map((d) => (
-                  <div key={d.id} className="p-3 rounded-xl bg-canvas border border-line text-xs">
+                  <Link
+                    key={d.id}
+                    to="/app/decisions"
+                    className="block p-3 rounded-xl bg-canvas border border-line hover:border-teal transition-colors text-xs"
+                  >
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-mono text-[10px] font-semibold text-teal-dark">{d.code}</span>
                       <StatusBadge variant={d.review_state} />
                     </div>
                     <div className="font-semibold text-navy">{d.question}</div>
                     <div className="text-ink-muted mt-1">Choice: <strong className="text-navy">{d.answer_label}</strong></div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             </div>
 
             <div className="bg-surface border border-line rounded-2xl p-5 shadow-card">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-unclear-text mb-3 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Unresolved / To Be Confirmed ({brief.open_item_count})</span>
-              </h2>
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-unclear-text flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Client Clarification ({brief.unresolved_questions.length}/{questionCap} max)</span>
+                </h2>
+              </div>
+              <p className="text-[11px] text-ink-muted mb-3">
+                Showing up to {questionCap} highest-priority questions for initial client follow-up.
+                {brief.open_item_count > questionCap && ` (${brief.open_item_count} total open items.)`}
+              </p>
               <div className="flex flex-col gap-2">
                 {brief.unresolved_questions.map((q) => (
-                  <div key={`${q.code}-${q.id}`} className="p-2.5 rounded-lg bg-unclear-bg/60 border border-unclear-border text-xs">
+                  <Link
+                    key={`${q.code}-${q.id}`}
+                    to={
+                      q.kind === 'decision'
+                        ? '/app/decisions'
+                        : `/app/evidence?highlight=${encodeURIComponent(q.code)}`
+                    }
+                    className="block p-2.5 rounded-lg bg-unclear-bg/60 border border-unclear-border hover:border-unclear text-xs transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span className="font-mono text-[10px] font-semibold text-navy">{q.code}</span>
+                      <span className="text-[10px] text-unclear-text font-medium">{q.status}</span>
+                    </div>
                     <div className="font-semibold text-navy">{q.question}</div>
-                    <div className="text-[11px] text-unclear-text mt-0.5">{q.status}</div>
-                  </div>
+                  </Link>
                 ))}
                 {brief.unresolved_questions.length === 0 && (
                   <div className="text-xs text-confirmed-text flex items-center gap-1.5">
@@ -378,6 +538,37 @@ export function ProjectBriefPage() {
                   </div>
                 )}
               </div>
+
+              {deferredQuestions.length > 0 && (
+                <div className="mt-3 pt-2.5 border-t border-line">
+                  <button
+                    type="button"
+                    onClick={() => setShowDeferred((v) => !v)}
+                    className="w-full flex items-center justify-between text-[11px] font-semibold text-ink-muted hover:text-navy"
+                  >
+                    <span>Inspect {deferredQuestions.length} remaining open item(s)</span>
+                    {showDeferred ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                  {showDeferred && (
+                    <div className="mt-2 flex flex-col gap-1.5">
+                      {deferredQuestions.map((q) => (
+                        <Link
+                          key={`def-${q.code}-${q.id}`}
+                          to={
+                            q.kind === 'decision'
+                              ? '/app/decisions'
+                              : `/app/evidence?highlight=${encodeURIComponent(q.code)}`
+                          }
+                          className="block p-2 rounded-lg bg-canvas border border-line hover:border-teal text-[11px]"
+                        >
+                          <span className="font-mono text-[10px] font-semibold text-teal-dark mr-1.5">{q.code}</span>
+                          <span className="text-navy">{q.question}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="bg-surface border border-line rounded-2xl p-5 shadow-card">

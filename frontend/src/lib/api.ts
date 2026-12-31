@@ -135,6 +135,14 @@ export const api = {
       objective?: string;
       assumptions?: string[];
       non_functional_requirements?: string[];
+      acceptance_criteria?: {
+        finding_id?: string | null;
+        finding_code?: string | null;
+        given_text: string;
+        when_text: string;
+        then_text: string;
+        status?: string;
+      }[];
       confirm: boolean;
     },
   ) =>
@@ -153,7 +161,13 @@ export const api = {
     }),
   reviewChange: (
     changeId: string,
-    payload: { verdict: 'accepted' | 'rejected' | 'deferred' | 'proposed'; rationale?: string; row_version: number },
+    payload: {
+      verdict: 'accepted' | 'rejected' | 'deferred' | 'proposed';
+      rationale?: string;
+      timeline_note?: string;
+      budget_note?: string;
+      row_version: number;
+    },
   ) =>
     request<ScopeChange>(`/changes/${changeId}`, {
       method: 'PATCH',

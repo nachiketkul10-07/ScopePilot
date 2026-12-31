@@ -151,6 +151,15 @@ export interface BriefFindingItem {
   quote: string | null;
 }
 
+export interface UnresolvedQuestion {
+  id: string;
+  code: string;
+  kind?: 'decision' | 'finding';
+  question: string;
+  why_it_matters: string;
+  status: string;
+}
+
 export interface BriefData {
   request_id: string;
   project_title: string;
@@ -161,7 +170,9 @@ export interface BriefData {
   non_functional_requirements: { label: string; value: string }[];
   constraints: BriefFindingItem[];
   assumptions: string[];
-  unresolved_questions: { id: string; code: string; question: string; why_it_matters: string; status: string }[];
+  unresolved_questions: UnresolvedQuestion[];
+  deferred_open_questions?: UnresolvedQuestion[];
+  client_question_cap?: number;
   decisions: {
     id: string;
     code: string;
@@ -206,6 +217,24 @@ export interface ScopeVersion {
   acceptance_criteria: AcceptanceCriterion[];
 }
 
+export interface AffectedDeliverable {
+  id: string;
+  code: string;
+  name: string;
+  readiness: string;
+  blocked_reason?: string | null;
+}
+
+export interface AffectedDependency {
+  decision_code: string;
+  deliverable_code: string;
+  deliverable_name: string;
+  basis: string;
+  rule_version: string;
+  blocks_when_open: boolean;
+  effect_summary: string;
+}
+
 export interface ScopeChange {
   id: string;
   request_id: string;
@@ -222,6 +251,11 @@ export interface ScopeChange {
     end_pos?: number;
     is_valid?: boolean;
     note?: string;
+    affected_deliverables?: AffectedDeliverable[];
+    affected_dependencies?: AffectedDependency[];
+    impact_prompt?: string;
+    timeline_note?: string;
+    budget_note?: string;
   };
   verdict: 'proposed' | 'accepted' | 'rejected' | 'deferred';
   rationale: string | null;
