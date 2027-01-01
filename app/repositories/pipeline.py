@@ -255,6 +255,7 @@ def create_finding_with_quotes(
     rejection_reason: str | None,
     quotes: list[tuple[str, int, int, str]],
     is_user_added: bool = False,
+    flush: bool = True,
 ) -> Finding:
     finding = Finding(
         owner_id=owner_id,
@@ -272,18 +273,12 @@ def create_finding_with_quotes(
         rejection_reason=rejection_reason,
         review_status="pending",
     )
+    finding.quotes = [
+        FindingQuote(request_id=request_id, quote_text=quote_text, start_offset=start,
+                     end_offset=end, role=role)
+        for quote_text, start, end, role in quotes
+    ]
     db.add(finding)
-    db.flush()
-    for quote_text, start_offset, end_offset, role in quotes:
-        db.add(
-            FindingQuote(
-                finding_id=finding.id,
-                request_id=request_id,
-                quote_text=quote_text,
-                start_offset=start_offset,
-                end_offset=end_offset,
-                role=role,
-            )
-        )
-    db.flush()
+    if flush:
+        db.flush()
     return finding

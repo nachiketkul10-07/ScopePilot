@@ -24,7 +24,22 @@ def decision_ids_using_rejected_evidence(
         )))
     if not rejected:
         return set()
-    ids = set(db.scalars(
+    ids = rejected_trigger_ids(db, owner_id=owner_id, project_ids=[project_id])
+    if rejected:
+        ids.update(db.scalars(select(Decision.id).where(
+            Decision.owner_id == owner_id, Decision.project_id == project_id,
+            or_(*(condition for finding_id in rejected for condition in (
+                Decision.dedup_key == f"gap:{finding_id}",
+                Decision.dedup_key.startswith(f"gap:{finding_id}:"),
+            ))),
+        )))
+    return ids
+
+
+def rejected_trigger_ids(
+    db: Session, *, owner_id: uuid.UUID, project_ids: list[uuid.UUID],
+) -> set[uuid.UUID]:
+    return set(db.scalars(
         select(Decision.id)
         .join(DecisionTrigger, DecisionTrigger.decision_id == Decision.id)
         .join(
@@ -38,23 +53,14 @@ def decision_ids_using_rejected_evidence(
         .join(Finding, Finding.id == FindingQuote.finding_id)
         .where(
             Decision.owner_id == owner_id,
-            Decision.project_id == project_id,
+            Decision.project_id.in_(project_ids),
             Decision.basis == "ai_suggested",
             Finding.owner_id == owner_id,
-            Finding.project_id == project_id,
+            Finding.project_id.in_(project_ids),
             Finding.review_status == "rejected",
         )
         .distinct()
     ))
-    if rejected:
-        ids.update(db.scalars(select(Decision.id).where(
-            Decision.owner_id == owner_id, Decision.project_id == project_id,
-            or_(*(condition for finding_id in rejected for condition in (
-                Decision.dedup_key == f"gap:{finding_id}",
-                Decision.dedup_key.startswith(f"gap:{finding_id}:"),
-            ))),
-        )))
-    return ids
 
 
 def get_decision_by_dedup_key(
@@ -139,6 +145,7 @@ def create_decision_with_triggers(
     dedup_key: str,
     triggers: list[tuple[str, int, int]],
     review_status: str = "pending",
+    flush: bool = True,
 ) -> Decision:
     decision = Decision(
         owner_id=owner_id,
@@ -160,17 +167,12 @@ def create_decision_with_triggers(
         review_status=review_status,
         dedup_key=dedup_key,
     )
+    decision.triggers = [
+        DecisionTrigger(request_id=request_id, quote_text=quote_text,
+                        start_offset=start, end_offset=end)
+        for quote_text, start, end in triggers
+    ]
     db.add(decision)
-    db.flush()
-    for quote_text, start_offset, end_offset in triggers:
-        db.add(
-            DecisionTrigger(
-                decision_id=decision.id,
-                request_id=request_id,
-                quote_text=quote_text,
-                start_offset=start_offset,
-                end_offset=end_offset,
-            )
-        )
-    db.flush()
+    if flush:
+        db.flush()
     return decision

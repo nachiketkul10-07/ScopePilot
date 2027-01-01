@@ -104,7 +104,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   deleteRequest: (id: string) => request<void>(`/requests/${id}`, { method: 'DELETE' }),
-  analyseRequest: (id: string) => request<JobStatus>(`/requests/${id}/analyse`, { method: 'POST' }),
+  analyseRequest: (id: string) => request<JobStatus>(`/requests/${id}/analyse?progressive=true`, { method: 'POST' }),
+  decisionProgress: (id: string, jobId: string) =>
+    request<{ status: string; stage: string; updated_at: string }>(`/projects/${id}/jobs/${jobId}`),
+  retryQuestions: (id: string) =>
+    request<{ status: string }>(`/requests/${id}/decisions/retry`, { method: 'POST' }),
 
   listFindings: (requestId: string) => request<Finding[]>(`/requests/${requestId}/findings`),
   addManualFinding: (

@@ -23,6 +23,7 @@ import {
 import { api, setStoredToken } from '../lib/api';
 import { BrandLogo } from './BrandLogo';
 import { GuidedDemoPanel } from './GuidedDemoPanel';
+import { DecisionProgress } from './DecisionProgress';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 const NAV_GROUPS = [
@@ -71,6 +72,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentNav = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
   const counts = activeRequest?.counts;
+  const needsDecisions = ['/app/decisions', '/app/brief', '/app/align'].includes(currentNav?.to ?? '');
+  const pending = activeRequest?.decision_job_id;
   const isDemoUser = Boolean(user?.email?.toLowerCase().endsWith('@scopepilot.invalid'));
   const readKey = `scopepilot_read_${user?.id || 'demo'}`;
   const [readIds, setReadIds] = useState<string[]>(() => {
@@ -564,8 +567,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           >
-            {children}
+            {pending && activeRequest && (
+              <DecisionProgress key={pending} project={activeRequest.id} job={pending} showReviewLink={needsDecisions} />
+            )}
+            {!(pending && needsDecisions) && children}
           </motion.div>
+          {isDemoUser && currentNav?.to === '/app/new' && <GuidedDemoPanel />}
         </main>
       </div>
 
@@ -591,7 +598,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Judge Demo Guide (demo sessions only) */}
-      {isDemoUser && <GuidedDemoPanel />}
+      {isDemoUser && currentNav?.to !== '/app/new' && <GuidedDemoPanel />}
     </div>
   );
 }

@@ -24,7 +24,7 @@ import { CoverageHeatmapPanel } from '../features/heatmap/CoverageHeatmapPanel';
 type FilterTab = 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
 
 export function EvidenceReviewPage() {
-  const { activeRequest, refreshWorkspace, searchQuery, pushToast } = useWorkspace();
+  const { activeRequest, refreshProject, takeFindings, searchQuery, pushToast } = useWorkspace();
   const [searchParams] = useSearchParams();
   const highlightCode = searchParams.get('highlight');
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -48,31 +48,42 @@ export function EvidenceReviewPage() {
   });
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const readSequence = useRef(0);
+  const auditSequence = useRef(0);
+  const loadAudit = useCallback((id: string) => {
+    const sequence = ++auditSequence.current;
+    void api.listAudit(id).then(events => {
+      if (sequence === auditSequence.current) setAuditEvents(events);
+    }).catch(() => {});
+  }, []);
+
   const loadFindings = useCallback(async () => {
     if (!activeRequest) return;
-    setLoading(true);
+    const sequence = ++readSequence.current;
     setError(null);
+    loadAudit(activeRequest.id);
     try {
-      const [data, events] = await Promise.all([
-        api.listFindings(activeRequest.id),
-        api.listAudit(activeRequest.id).catch(() => [] as AuditEvent[]),
-      ]);
+      const initial = takeFindings(activeRequest.id);
+      if (!initial) setLoading(true);
+      const data = initial ?? await api.listFindings(activeRequest.id);
+      if (sequence !== readSequence.current) return;
       setFindings(data);
-      setAuditEvents(events);
-      if (data.length > 0 && !selectedId) {
-        setSelectedId(data[0].id);
-      }
+      setSelectedId(current => data.some(f => f.id === current) ? current : data[0]?.id ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load findings.');
+      if (sequence === readSequence.current) {
+        setError(err instanceof Error ? err.message : 'Could not load findings.');
+      }
     } finally {
-      setLoading(false);
+      if (sequence === readSequence.current) setLoading(false);
     }
-  }, [activeRequest, selectedId]);
+  }, [activeRequest?.id, loadAudit, takeFindings]);
 
   useEffect(() => {
-    loadFindings();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRequest?.id]);
+    setFindings([]);
+    setAuditEvents([]);
+    void loadFindings();
+    return () => { readSequence.current++; auditSequence.current++; };
+  }, [loadFindings]);
 
   // Auto-select and scroll to finding linked via ?highlight=E-XX
   useEffect(() => {
@@ -142,10 +153,10 @@ export function EvidenceReviewPage() {
       setFindings((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       if (action === 'edit') setEditingId(null);
       if (activeRequest) {
-        void api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
+        loadAudit(activeRequest.id);
       }
       // Refresh sidebar counts in the background without blocking the Confirm button spinner.
-      void refreshWorkspace(activeRequest?.id).catch(() => {});
+      if (activeRequest) void refreshProject(activeRequest.id).catch(() => {});
       pushToast('success', `${updated.code} marked ${updated.review_state}.`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -175,8 +186,8 @@ export function EvidenceReviewPage() {
       setSelectedId(created.id);
       setManualForm({ type: 'feature', status: 'confirmed', statement: '', explanation: '', quote: '' });
       setShowAddForm(false);
-      api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
-      await refreshWorkspace(activeRequest.id);
+      loadAudit(activeRequest.id);
+      void refreshProject(activeRequest.id).catch(() => {});
       pushToast('success', `Added ${created.code} manually.`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not add finding.');

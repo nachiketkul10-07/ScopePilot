@@ -10,7 +10,7 @@ const CAKE_DEMO_MSG =
 
 export function NewAnalysisPage() {
   const navigate = useNavigate();
-  const { refreshWorkspace, pushToast } = useWorkspace();
+  const { refreshWorkspace, openAnalysis, pushToast } = useWorkspace();
 
   const [title, setTitle] = useState('');
   const [clientName, setClientName] = useState('');
@@ -37,7 +37,7 @@ export function NewAnalysisPage() {
 
     setError(null);
     setSubmitting(true);
-    setProgressStep('Saving immutable client request with SHA-256 hash...');
+    setProgressStep('Saving the original client message…');
 
     try {
       const created = await api.createRequest({
@@ -47,16 +47,21 @@ export function NewAnalysisPage() {
         profile,
       });
 
-      setProgressStep('Extracting requirements & verifying verbatim source spans...');
+      setProgressStep('Finding requirements and checking for missing details…');
       const job = await api.analyseRequest(created.id);
 
       if (job.status === 'failed') {
         throw new Error(job.error || 'Analysis failed. Your original message was preserved for manual review.');
       }
 
-      setProgressStep('Computing decision dependencies & safe-to-start core...');
-      await refreshWorkspace(created.id);
-      pushToast('success', 'Analysis complete! Opening Evidence Review.');
+      if (job.project && job.findings) {
+        openAnalysis(job.project, job.findings);
+      } else {
+        // Compatibility with servers that still return only a job.
+        setProgressStep('Opening Evidence Review…');
+        await refreshWorkspace(created.id);
+      }
+      pushToast('success', 'Your findings are ready to review.');
       navigate('/app/evidence');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete analysis.';
@@ -87,7 +92,7 @@ export function NewAnalysisPage() {
             <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-teal/20 to-transparent animate-scan-line pointer-events-none" />
             <Loader2 className="w-8 h-8 text-teal animate-spin mb-3" />
             <div className="text-sm font-semibold text-navy">{progressStep || 'Analysing request...'}</div>
-            <div className="text-xs text-ink-muted mt-1">Preserving original text and validating spans strictly</div>
+            <div className="text-xs text-ink-muted mt-1">Checking each quote against the original message.</div>
           </div>
         )}
 

@@ -11,13 +11,15 @@ import hashlib
 import json
 import re
 import uuid
+from collections import defaultdict
+from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai.base import LLMError, LLMRateLimitError
@@ -27,16 +29,15 @@ from app.ai.runner import StructuredLLMRunner
 from app.api.deps import require_workspace
 from app.config import Settings, get_settings
 from app.db.base import utcnow
-from app.db.session import get_db
+from app.db.session import get_db, has_override_engine
 from app.errors import AppError, RateLimitError
 from app.models.cdd import Decision, DecisionTrigger
 from app.models.changes import ChangeAnalysis, ChangeItem
 from app.models.entities import AuditEvent, Project
-from app.models.pipeline import ClientRequest, Finding, FindingQuote
+from app.models.pipeline import ClientRequest, Finding, FindingQuote, Job
 from app.models.scope import BriefDraft, DecisionWorkItemLink, ScopeBaseline, WorkItem
 from app.repositories import pipeline as pipeline_repo
-from app.repositories.cdd import create_decision_with_triggers, decision_ids_using_rejected_evidence
-from app.schemas.pipeline import AnalysisOutputDTO, ExtractionOutputDTO
+from app.repositories.cdd import create_decision_with_triggers, decision_ids_using_rejected_evidence, rejected_trigger_ids
 from app.services.gap_decisions import decision_topic, gap_question
 from app.services.website_patterns import website_category
 from app.services.question_clarity import example_answer, needs_text_answer
@@ -462,6 +463,7 @@ def _ensure_work_items_for_decisions(
     excluded_decision_ids: set[uuid.UUID] | None = None,
     prefetched_decisions: list[Decision] | None = None,
     prefetched_items: list[WorkItem] | None = None,
+    commit: bool = True,
 ) -> bool:
     """Idempotently materialize WorkItem + DecisionWorkItemLink rows from real decisions."""
     if excluded_decision_ids is None:
@@ -503,6 +505,7 @@ def _ensure_work_items_for_decisions(
             wi = wi_by_title.get(key)
             if wi is None:
                 wi = WorkItem(
+                    id=uuid.uuid4(),
                     owner_id=owner_id,
                     project_id=project.id,
                     title=label[:200],
@@ -510,7 +513,6 @@ def _ensure_work_items_for_decisions(
                     is_user_added=False,
                 )
                 db.add(wi)
-                db.flush()
                 wi_by_title[key] = wi
                 work_ids_by_title[key] = {wi.id}
                 changed = True
@@ -530,7 +532,7 @@ def _ensure_work_items_for_decisions(
                 existing_links.add((dec.id, wi.id))
                 changed = True
 
-    if changed:
+    if changed and commit:
         db.commit()
     return changed
 
@@ -1148,38 +1150,93 @@ def _serialize_request_summary(
     owner_id: uuid.UUID,
     project: Project,
 ) -> dict[str, Any]:
-    """Read-only summary serializer — performs zero database writes."""
-    req = _get_initial_request(db, owner_id, project.id)
-    meta = _project_meta(db, owner_id, project.id)
-    raw_findings = _load_project_findings(db, owner_id, project.id)
-    findings = _list_project_findings(db, owner_id, project.id, raw_findings)
-    rejected_findings = {f.id for f in raw_findings if f.review_status == "rejected"}
-    change_items = db.execute(
-        select(ChangeItem.id, ChangeItem.review_status, ChangeItem.change_type)
-        .join(ChangeAnalysis, ChangeAnalysis.id == ChangeItem.change_analysis_id)
-        .where(ChangeAnalysis.owner_id == owner_id, ChangeAnalysis.project_id == project.id)
-    ).all()
-    change_meta = _latest_entity_metadata(db, owner_id, project.id, "change_meta") if change_items else {}
+    return _request_summaries(db, owner_id, [project])[0]
+
+
+def _request_summaries(
+    db: Session, owner_id: uuid.UUID, projects: list[Project],
+) -> list[dict[str, Any]]:
+    """Load related data once per page, including the single-project refresh."""
+    ids = [p.id for p in projects]
+    if not ids:
+        return []
+    first = {}
+    for req in db.scalars(select(ClientRequest).where(
+        ClientRequest.owner_id == owner_id, ClientRequest.project_id.in_(ids),
+        ClientRequest.sequence_no == 1,
+    )):
+        first.setdefault(req.project_id, req)
+
+    metadata = defaultdict(dict)
+    for event in db.execute(select(
+        AuditEvent.project_id, AuditEvent.entity_type, AuditEvent.entity_id, AuditEvent.metadata_json,
+    ).where(
+        AuditEvent.owner_id == owner_id, AuditEvent.project_id.in_(ids),
+        AuditEvent.entity_type.in_(["project_meta", "change_meta", "finding_meta"]),
+    ).order_by(AuditEvent.created_at)):
+        key = event.project_id if event.entity_type == "project_meta" else event.entity_id
+        metadata[(event.entity_type, key)].update(event.metadata_json or {})
+
+    findings = defaultdict(list)
+    rejected = defaultdict(set)
+    for row in db.execute(select(
+        Finding.id, Finding.project_id, Finding.kind, Finding.certainty,
+        Finding.validation_status, Finding.review_status,
+    ).where(Finding.owner_id == owner_id, Finding.project_id.in_(ids))):
+        if row.review_status == "rejected":
+            rejected[row.project_id].add(row.id)
+        if row.validation_status == "accepted":
+            findings[row.project_id].append({
+                "status": row.certainty, "contradiction": row.kind == "contradiction",
+                "review_state": metadata[("finding_meta", row.id)].get("review_state")
+                or _review_status_to_frontend(row.review_status),
+            })
+    excluded = rejected_trigger_ids(db, owner_id=owner_id, project_ids=list(rejected)) if rejected else set()
+    changes = defaultdict(list)
+    for change in db.execute(select(
+        ChangeAnalysis.project_id, ChangeItem.id, ChangeItem.review_status, ChangeItem.change_type,
+    ).join(ChangeAnalysis, ChangeAnalysis.id == ChangeItem.change_analysis_id).where(
+        ChangeAnalysis.owner_id == owner_id, ChangeAnalysis.project_id.in_(ids),
+    )):
+        changes[change.project_id].append(change)
+    versions = dict(db.execute(select(
+        ScopeBaseline.project_id, func.max(ScopeBaseline.baseline_number),
+    ).where(ScopeBaseline.owner_id == owner_id, ScopeBaseline.project_id.in_(ids))
+        .group_by(ScopeBaseline.project_id)).all())
+    decisions = defaultdict(list)
+    for dec in db.scalars(select(Decision).where(
+        Decision.owner_id == owner_id, Decision.project_id.in_(ids),
+    )):
+        decisions[dec.project_id].append(dec)
+        if dec.dedup_key.startswith("gap:") and _parse_uuid(dec.dedup_key.split(":")[1]) in rejected[dec.project_id]:
+            excluded.add(dec.id)
+    work = defaultdict(list)
+    for item in db.scalars(select(WorkItem).options(joinedload(WorkItem.links)).where(
+        WorkItem.owner_id == owner_id, WorkItem.project_id.in_(ids),
+    ).order_by(WorkItem.created_at).execution_options(populate_existing=True)).unique():
+        work[item.project_id].append(item)
+    return [
+        _summary(p, first.get(p.id), metadata[("project_meta", p.id)], findings[p.id],
+                 rejected[p.id], changes[p.id], metadata, versions.get(p.id),
+                 excluded, decisions[p.id], work[p.id])
+        for p in projects
+    ]
+
+
+def _summary(
+    project: Project, req: ClientRequest | None, meta: dict, findings: list[dict],
+    rejected_findings: set, change_items: list, metadata: dict, latest_version_number: int | None,
+    excluded_decisions: set, all_decisions: list[Decision], items: list[WorkItem],
+) -> dict[str, Any]:
     scope_changes_count = len(change_items)
     pending_changes_count = 0
     for item in change_items:
-        item_meta = change_meta.get(item.id, {})
+        item_meta = metadata.get(("change_meta", item.id), {})
         verdict = item_meta.get("verdict") or {"pending": "proposed", "accepted": "accepted", "dismissed": "rejected"}.get(item.review_status)
         kind = item_meta.get("kind") or ("unchanged" if item.change_type == "no_change" else item.change_type)
         if verdict == "proposed" and kind != "unchanged":
             pending_changes_count += 1
-    latest_version_number = db.scalar(select(ScopeBaseline.baseline_number).where(
-        ScopeBaseline.owner_id == owner_id, ScopeBaseline.project_id == project.id,
-    ).order_by(ScopeBaseline.baseline_number.desc()).limit(1))
-
-    excluded_decisions = decision_ids_using_rejected_evidence(
-        db, owner_id=owner_id, project_id=project.id, rejected_finding_ids=rejected_findings,
-    )
-    all_decisions = db.scalars(select(Decision).where(
-        Decision.owner_id == owner_id, Decision.project_id == project.id,
-    )).all()
     dec_by_id = {row.id: row for row in all_decisions if row.validation_status == "accepted" and row.id not in excluded_decisions}
-    items = deps_service.load_work_items(db, owner_id=owner_id, project_id=project.id)
     wi_views = deps_service.compute_work_item_views(
         items, {d.id: d for d in all_decisions}, excluded_decisions, rejected_findings,
         group_equivalent_titles=True,
@@ -1244,6 +1301,7 @@ def _serialize_request_summary(
         "status": "approved" if latest_version_number is not None else ("analysed" if findings else "draft"),
         "engine_label": meta.get("engine_label") or "ScopePilot Verifier",
         "is_demo": bool(meta.get("is_demo", False)),
+        **({"decision_job_id": meta["decision_job_id"]} if meta.get("decision_job_id") else {}),
         "created_at": project.created_at.isoformat(),
         "latest_version_number": latest_version_number,
         "counts": {
@@ -1719,7 +1777,7 @@ def list_requests_adapter(
     if not projects and ctx.user.email.lower().endswith("@scopepilot.invalid"):
         demo = _seed_demo_project(db, ctx.user.id, settings)
         projects = [demo]
-    return [_serialize_request_summary(db, ctx.user.id, p) for p in projects]
+    return _request_summaries(db, ctx.user.id, list(projects))
 
 
 @router.get("/requests/{request_id}")
@@ -1805,9 +1863,117 @@ def delete_request_adapter(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _prefetch_patterns(runner, db, owner_id, category):
+    """Overlap optional network research with extraction. No session crosses threads."""
+    cached = runner.get_cached_website_research(category)
+    if cached is not None or not runner.supports_concurrent_calls:
+        return cached, None
+    if not runner.can_run_live_website_research(db, owner_id=owner_id, min_remaining_calls=5):
+        return {"status": "unavailable", "sources": [], "summary": ""}, None
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        return None, executor.submit(runner.run_website_research_detached, category)
+    finally:
+        # The background decision task consumes this future, never Evidence Review.
+        executor.shutdown(wait=False)
+
+
+def _finish_decisions(db, project, job, runner, settings, category, cached, research, *, interactive):
+    if research is not None:
+        summary, sources, tokens_in, tokens_out, elapsed = research.result()
+        if runner.remaining_daily_calls(db, owner_id=job.owner_id) >= 3:
+            cached = runner.record_website_research_result(
+                db, job=job, category=category, summary=summary, sources=sources,
+                input_tokens=tokens_in, output_tokens=tokens_out, latency_ms=elapsed,
+            )
+        else:
+            cached = {"status": "unavailable", "sources": [], "summary": ""}
+    for attempt in range(2):
+        try:
+            cdd_service.execute_run_cdd_job(
+                db, job=job, runner=runner, critic_model=settings.gemini_critic_model,
+                prefetched_research=cached, check_evidence=interactive,
+            )
+            break
+        except cdd_service.EvidenceChanged:
+            db.rollback()
+            if attempt:
+                raise
+            # Re-read corrected evidence once. Never publish a stale result.
+            jobs_service.set_job_stage(db, job, "updating_evidence")
+
+    _ensure_work_items_for_decisions(db, job.owner_id, project, commit=False)
+    if interactive:
+        audit_service.record_event(
+            db, owner_id=job.owner_id, project_id=project.id, entity_type="project_meta",
+            entity_id=project.id, action="decisions_ready",
+            metadata={"decision_job_id": None, "engine_label": f"Gemini ({settings.gemini_model}) + CDD Critic"},
+        )
+    jobs_service.mark_job_succeeded(db, job)
+
+
+def _background_decisions(engine, owner_id, project_id, job_id, settings, runner, category, cached, research):
+    # Request dependencies can be closed before background tasks start.
+    with Session(engine, autoflush=False, expire_on_commit=False) as db:
+        job = pipeline_repo.get_job_for_owner(
+            db, owner_id=owner_id, project_id=project_id, job_id=job_id,
+        )
+        if job is None or job.status != "running":
+            return
+        try:
+            project = db.get(Project, project_id)
+            if project is None:
+                return
+            db.commit()
+            _finish_decisions(db, project, job, runner, settings, category, cached, research, interactive=True)
+        except Exception as exc:
+            db.rollback()
+            job = db.get(Job, job_id)
+            if job is not None:
+                jobs_service.mark_job_failed(
+                    db, job, error_code=type(exc).__name__,
+                    error_message="Questions could not be completed. Your findings are saved.",
+                    retryable=False,
+                )
+
+
+@router.post("/requests/{request_id}/decisions/retry")
+def retry_questions(
+    request_id: str, background_tasks: BackgroundTasks,
+    ctx: WorkspaceContext = Depends(require_workspace),
+    db: Session = Depends(get_db), settings: Settings = Depends(get_settings),
+) -> Response:
+    project = _resolve_project(db, ctx.user.id, request_id)
+    if project is None:
+        return _api_error(404, "not_found", "Project request not found.")
+    job_id = _parse_uuid(_project_meta(db, ctx.user.id, project.id).get("decision_job_id") or "")
+    if not job_id or not settings.gemini_api_key.strip():
+        return _api_error(409, "not_pending", "No pending questions to retry.")
+    now = utcnow()
+    # Only reclaim a running task after its lease expires (e.g. a server restart).
+    claimed = db.execute(update(Job).where(
+        Job.id == job_id, Job.owner_id == ctx.user.id, Job.project_id == project.id,
+        Job.job_type == "run_cdd",
+        (Job.status == "failed") | ((Job.status == "running") &
+            (Job.locked_at < now - timedelta(seconds=settings.job_lease_seconds))),
+    ).values(status="running", stage="cdd_proposing", error_code=None, error_message=None,
+             locked_at=now, locked_by="interactive", finished_at=None, updated_at=now,
+             attempt_count=Job.attempt_count + 1))
+    if claimed.rowcount != 1:
+        return _api_error(409, "already_running", "Questions are already being prepared.")
+    db.commit()
+    runner = StructuredLLMRunner(provider=GeminiProvider(api_key=settings.gemini_api_key),
+                                 settings=settings, interactive=True, max_transient_retries=1)
+    background_tasks.add_task(_background_decisions, db.get_bind(), ctx.user.id, project.id,
+                              job_id, settings, runner, None, None, None)
+    return JSONResponse(content={"id": str(job_id), "status": "running"})
+
+
 @router.post("/requests/{request_id}/analyse")
 def analyse_request_adapter(
     request_id: str,
+    background_tasks: BackgroundTasks,
+    progressive: bool = False,
     ctx: WorkspaceContext = Depends(require_workspace),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -1829,154 +1995,58 @@ def analyse_request_adapter(
         max_attempts=settings.job_max_attempts,
     )
 
+    decision_job_id = None
     used_engine = "Local Rules + Verifier (No GEMINI_API_KEY)"
     if settings.gemini_api_key.strip():
         provider = GeminiProvider(api_key=settings.gemini_api_key)
-        runner = StructuredLLMRunner(provider=provider, settings=settings)
+        progressive = progressive and not has_override_engine()
+        runner = StructuredLLMRunner(
+            provider=provider, settings=settings, interactive=progressive,
+            max_transient_retries=1 if progressive else 2,
+        )
         try:
-            prefetched_research: dict | None = None
-            raw_research: tuple[str, list[str], int, int, int] | None = None
             category = website_category(req.raw_text, project.profile_key)
-
-            if (
-                runner.supports_concurrent_calls
-                and runner.remaining_daily_calls(db, owner_id=ctx.user.id) >= 2
-            ):
-                # Wave 1: run extract, analyze, and uncached website research concurrently
-                # (HTTP calls only on worker threads; all SQLAlchemy writes stay on main thread).
-                cached_research = runner.get_cached_website_research(category)
-                should_fetch_research = (
-                    cached_research is None
-                    and runner.can_run_live_website_research(
-                        db, owner_id=ctx.user.id, min_remaining_calls=5
-                    )
-                )
-                extract_prompt, extract_user = pipeline_service.build_extract_inputs(
-                    req=req, profile_key=project.profile_key
-                )
-                analyze_prompt, analyze_user = pipeline_service.build_analyze_inputs(
-                    req=req, profile_key=project.profile_key
-                )
-                extract_req = runner.build_request(
-                    prompt=extract_prompt,
-                    user_content=extract_user,
-                    response_schema=ExtractionOutputDTO,
-                )
-                analyze_req = runner.build_request(
-                    prompt=analyze_prompt,
-                    user_content=analyze_user,
-                    response_schema=AnalysisOutputDTO,
-                )
-                jobs_service.set_job_stage(db, job, "analyzing")
-                with ThreadPoolExecutor(max_workers=3 if should_fetch_research else 2) as executor:
-                    extract_future = executor.submit(
-                        runner.call_provider_with_retry_detached,
-                        request=extract_req,
-                        stage="extract",
-                    )
-                    analyze_future = executor.submit(
-                        runner.call_provider_with_retry_detached,
-                        request=analyze_req,
-                        stage="analyze",
-                    )
-                    research_future = (
-                        executor.submit(runner.run_website_research_detached, category)
-                        if should_fetch_research
-                        else None
-                    )
-                    ext_res = extract_future.result()
-                    ana_res = analyze_future.result()
-                    if research_future is not None:
-                        raw_research = research_future.result()
-
-                extracted = runner.finalize_detached_structured(
-                    db,
-                    request=extract_req,
-                    response=ext_res[0],
-                    failed_attempts=ext_res[1],
-                    error=ext_res[2],
-                    job_id=job.id,
-                    project_id=req.project_id,
-                    owner_id=req.owner_id,
-                    stage="extract",
-                    prompt=extract_prompt,
-                    response_schema=ExtractionOutputDTO,
-                )
-                analyzed = runner.finalize_detached_structured(
-                    db,
-                    request=analyze_req,
-                    response=ana_res[0],
-                    failed_attempts=ana_res[1],
-                    error=ana_res[2],
-                    job_id=job.id,
-                    project_id=req.project_id,
-                    owner_id=req.owner_id,
-                    stage="analyze",
-                    prompt=analyze_prompt,
-                    response_schema=AnalysisOutputDTO,
-                )
-                jobs_service.set_job_stage(db, job, "validating")
-                pipeline_service.persist_analysis_outputs(
-                    db,
-                    req=req,
-                    job_id=job.id,
-                    extracted=extracted,
-                    analyzed=analyzed,
-                )
-                if cached_research is not None:
-                    prefetched_research = cached_research
-            else:
-                pipeline_service.execute_analyze_request_job(db, job=job, runner=runner)
-
+            if progressive:
+                claimed = db.execute(update(Job).where(
+                    Job.id == job.id, Job.owner_id == ctx.user.id,
+                    Job.status.in_(["queued", "failed"]),
+                ).values(status="running", locked_by="interactive", locked_at=utcnow()))
+                if claimed.rowcount != 1:
+                    return _api_error(409, "already_started", "This analysis has already started.")
+            cached, research = _prefetch_patterns(runner, db, ctx.user.id, category)
+            pipeline_service.execute_analyze_request_job(db, job=job, runner=runner)
             jobs_service.mark_job_succeeded(db, job)
-
-            # Run real Gemini CDD (propose -> validate -> critic -> re-validate -> rules -> rank).
             cdd_job = jobs_service.enqueue_job(
-                db,
-                owner_id=ctx.user.id,
-                project_id=project.id,
-                request_id=req.id,
+                db, owner_id=ctx.user.id, project_id=project.id, request_id=req.id,
                 job_type="run_cdd",
                 idempotency_key=f"run_cdd:{req.id}:auto:{uuid.uuid4().hex[:8]}",
-                max_attempts=settings.job_max_attempts,
+                max_attempts=settings.job_max_attempts, commit=False,
             )
-            try:
-                if raw_research is not None and runner.remaining_daily_calls(
-                    db, owner_id=ctx.user.id
-                ) >= 3:
-                    prefetched_research = runner.record_website_research_result(
-                        db,
-                        job=cdd_job,
-                        category=category,
-                        summary=raw_research[0],
-                        sources=raw_research[1],
-                        input_tokens=raw_research[2],
-                        output_tokens=raw_research[3],
-                        latency_ms=raw_research[4],
+            if progressive:
+                cdd_job.status = "running"
+                cdd_job.stage = "cdd_proposing"
+                cdd_job.locked_at = utcnow()
+                cdd_job.locked_by = "interactive"
+                cdd_job.attempt_count = 1
+                decision_job_id = str(cdd_job.id)
+                used_engine = f"Gemini ({settings.gemini_model}) + Verifier"
+                background_tasks.add_task(
+                    _background_decisions, db.get_bind(), ctx.user.id, project.id, cdd_job.id,
+                    settings, runner, category, cached, research,
+                )
+            else:
+                db.commit()
+                try:
+                    _finish_decisions(db, project, cdd_job, runner, settings, category,
+                                      cached, research, interactive=False)
+                except Exception as cdd_exc:
+                    db.rollback()
+                    jobs_service.mark_job_failed(
+                        db, cdd_job, error_code=type(cdd_exc).__name__,
+                        error_message="Could not finish decision analysis.", retryable=False,
                     )
-                elif raw_research is not None:
-                    prefetched_research = {"status": "unavailable", "sources": [], "summary": ""}
-                cdd_service.execute_run_cdd_job(
-                    db,
-                    job=cdd_job,
-                    runner=runner,
-                    critic_model=settings.gemini_critic_model,
-                    prefetched_research=prefetched_research,
-                )
-                jobs_service.mark_job_succeeded(db, cdd_job)
-            except Exception as cdd_exc:
-                db.rollback()
-                jobs_service.mark_job_failed(
-                    db,
-                    cdd_job,
-                    error_code=type(cdd_exc).__name__,
-                    error_message=str(cdd_exc)[:400],
-                    retryable=False,
-                )
-                raise
-
-            _ensure_work_items_for_decisions(db, ctx.user.id, project)
-            used_engine = f"Gemini ({settings.gemini_model}) + CDD Critic"
+                    raise
+                used_engine = f"Gemini ({settings.gemini_model}) + CDD Critic"
         except (RateLimitError, LLMRateLimitError) as exc:
             db.rollback()
             jobs_service.mark_job_failed(
@@ -2022,13 +2092,25 @@ def analyse_request_adapter(
         entity_type="project_meta",
         entity_id=project.id,
         action="analysed",
-        metadata={"engine_label": used_engine},
+        metadata={"engine_label": used_engine, "decision_job_id": decision_job_id},
     )
     db.commit()
-    db.refresh(job)
+    extra = {}
+    if progressive:
+        # Send the verified rows with the response so opening Evidence Review needs
+        # neither a workspace reload nor another round trip for the findings.
+        findings = _list_project_findings(db, ctx.user.id, project.id)
+        if decision_job_id:
+            summary = _summary(project, req, _project_meta(db, ctx.user.id, project.id),
+                               findings, set(), [], {}, None, set(), [], [])
+        else:
+            summary = _serialize_request_summary(db, ctx.user.id, project)
+        extra = {"project": summary, "findings": findings}
+        db.commit()  # Release the read connection before background AI work.
 
     return JSONResponse(
         content={
+            **extra,
             "id": str(job.id),
             "request_id": str(project.id),
             "status": job.status,
@@ -2181,6 +2263,8 @@ def get_decisions_adapter(
     project = _resolve_project(db, ctx.user.id, request_id)
     if project is None:
         return _api_error(404, "not_found", "Project request not found.")
+    if _project_meta(db, ctx.user.id, project.id).get("decision_job_id"):
+        return _api_error(409, "decisions_pending", "Finish preparing the project questions first.")
     return JSONResponse(content=_build_decisions_workspace(db, ctx.user.id, project))
 
 
@@ -2603,6 +2687,8 @@ def get_brief_adapter(
     project = _resolve_project(db, ctx.user.id, request_id)
     if project is None:
         return _api_error(404, "not_found", "Project request not found.")
+    if _project_meta(db, ctx.user.id, project.id).get("decision_job_id"):
+        return _api_error(409, "decisions_pending", "Finish preparing the project questions first.")
     return JSONResponse(content=_build_brief_data(db, ctx.user.id, project, settings))
 
 
@@ -2616,6 +2702,8 @@ def approve_baseline_adapter(
     project = _resolve_project(db, ctx.user.id, request_id)
     if project is None:
         return _api_error(404, "not_found", "Project request not found.")
+    if _project_meta(db, ctx.user.id, project.id).get("decision_job_id"):
+        return _api_error(409, "decisions_pending", "Finish preparing the project questions first.")
 
     if not payload.confirm:
         return _api_error(422, "confirmation_required", "Confirm explicitly to approve the baseline.")

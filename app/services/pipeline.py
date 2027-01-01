@@ -6,6 +6,7 @@ import hashlib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.prompts import LoadedPrompt, fence_untrusted_text, load_prompt
@@ -41,6 +42,7 @@ def _persist_validated_candidate(
     certainty: str,
     statement: str,
     candidate_quotes: list[str],
+    by_key: dict[str, Finding],
 ) -> Finding:
     dedup_key = _compute_dedup_key(
         kind=kind,
@@ -48,11 +50,7 @@ def _persist_validated_candidate(
         statement=statement,
         candidate_quotes=candidate_quotes,
     )
-    existing = pipeline_repo.get_finding_by_dedup_key(
-        db,
-        request_id=req.id,
-        dedup_key=dedup_key,
-    )
+    existing = by_key.get(dedup_key)
     if existing is not None:
         return existing
 
@@ -65,7 +63,7 @@ def _persist_validated_candidate(
     quote_rows = [
         (q.quote_text, q.start_offset, q.end_offset, q.role) for q in validation.matched_quotes
     ]
-    return pipeline_repo.create_finding_with_quotes(
+    finding = pipeline_repo.create_finding_with_quotes(
         db,
         owner_id=req.owner_id,
         project_id=req.project_id,
@@ -78,7 +76,10 @@ def _persist_validated_candidate(
         validation_status=validation.validation_status,
         rejection_reason=validation.rejection_reason,
         quotes=quote_rows,
+        flush=False,
     )
+    by_key[dedup_key] = finding
+    return finding
 
 
 def build_extract_inputs(
@@ -162,11 +163,16 @@ def persist_analysis_outputs(
     analyzed: AnalysisOutputDTO,
 ) -> tuple[int, int]:
     """Deterministically validate quotes and idempotently persist findings."""
+    # Deduplicate against prior runs and within this batch without a SELECT per item.
+    by_key = {f.dedup_key: f for f in db.scalars(select(Finding).where(
+        Finding.request_id == req.id, Finding.owner_id == req.owner_id,
+    ))}
     accepted = 0
     rejected = 0
     for ext_item in extracted.items:
         finding = _persist_validated_candidate(
             db,
+            by_key=by_key,
             req=req,
             job_id=job_id,
             kind=ext_item.kind,
@@ -182,6 +188,7 @@ def persist_analysis_outputs(
     for ana_item in analyzed.items:
         finding = _persist_validated_candidate(
             db,
+            by_key=by_key,
             req=req,
             job_id=job_id,
             kind=ana_item.kind,

@@ -25,6 +25,7 @@ export interface RequestCounts {
 }
 
 export interface RequestSummary {
+  decision_job_id?: string;
   id: string;
   title: string;
   client_name: string;
@@ -320,6 +321,8 @@ export interface AuditEvent {
 }
 
 export interface JobStatus {
+  project?: RequestSummary;
+  findings?: Finding[];
   id: string;
   request_id: string;
   status: string;

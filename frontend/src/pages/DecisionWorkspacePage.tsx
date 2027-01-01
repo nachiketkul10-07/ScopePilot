@@ -48,7 +48,7 @@ function jumpToQuestion(id: string) {
 }
 
 export function DecisionWorkspacePage() {
-  const { activeRequest, activeRequestId, loading: workspaceLoading, refreshWorkspace, pushToast } = useWorkspace();
+  const { activeRequest, activeRequestId, loading: workspaceLoading, refreshProject, pushToast } = useWorkspace();
   const requestId = activeRequest?.id ?? (workspaceLoading && getStoredToken() ? activeRequestId : null);
   const loadSequence = useRef(0);
   const [searchParams] = useSearchParams();
@@ -135,7 +135,7 @@ export function DecisionWorkspacePage() {
         setAiDrafts((previous) => ({ ...previous, [dec.id]: false }));
       }
       // Refresh sidebar counts in the background so UI responds immediately from PATCH payload.
-      void refreshWorkspace(activeRequestId ?? undefined).catch(() => {});
+      if (activeRequestId) void refreshProject(activeRequestId).catch(() => {});
       pushToast(
         'success',
         action === 'answer'

@@ -217,13 +217,14 @@ def _persist_decision(
     validation_status: str,
     rejection_reason: str | None,
     triggers: list[MatchedQuote],
+    by_key: dict[str, Decision] | None = None,
 ) -> Decision:
     dedup_key = _decision_dedup_key(
         basis=basis,
         decision_text=decision_text,
         domain_rule_id=domain_rule_id,
     )
-    existing = cdd_repo.get_decision_by_dedup_key(
+    existing = by_key.get(dedup_key) if by_key is not None else cdd_repo.get_decision_by_dedup_key(
         db,
         request_id=req.id,
         dedup_key=dedup_key,
@@ -231,7 +232,7 @@ def _persist_decision(
     if existing is not None:
         return existing
 
-    return cdd_repo.create_decision_with_triggers(
+    decision = cdd_repo.create_decision_with_triggers(
         db,
         owner_id=req.owner_id,
         project_id=req.project_id,
@@ -249,7 +250,11 @@ def _persist_decision(
         rejection_reason=rejection_reason,
         dedup_key=dedup_key,
         triggers=[(t.quote_text, t.start_offset, t.end_offset) for t in triggers],
+        flush=by_key is None,
     )
+    if by_key is not None:
+        by_key[dedup_key] = decision
+    return decision
 
 
 def enqueue_cdd_job(
@@ -311,6 +316,15 @@ def enqueue_cdd_job(
     return job
 
 
+class EvidenceChanged(Exception):
+    """A review changed the input while decision suggestions were in flight."""
+
+
+def _decision_inputs(rows):
+    # Confirmation alone does not change the meaning of a finding.
+    return {row.id: (row.statement, row.kind, row.certainty) for row in rows}
+
+
 def execute_run_cdd_job(
     db: Session,
     *,
@@ -318,6 +332,7 @@ def execute_run_cdd_job(
     runner: StructuredLLMRunner,
     critic_model: str | None = None,
     prefetched_research: dict | None = None,
+    check_evidence: bool = False,
 ) -> tuple[int, int]:
     """Run full CDD: input -> propose -> validate -> critic -> re-validate -> rules -> rank."""
     if job.request_id is None:
@@ -336,11 +351,13 @@ def execute_run_cdd_job(
     profile_key = project.profile_key if project is not None else None
 
     # Plan from all valid findings, including pending explicit requirements and gaps.
-    reviewed = list(db.scalars(select(Finding).where(
+    inputs = select(Finding).where(
         Finding.owner_id == job.owner_id, Finding.project_id == job.project_id,
         Finding.request_id == req.id, Finding.validation_status == "accepted",
         Finding.review_status != "rejected",
-    ).options(selectinload(Finding.quotes))).all())
+    )
+    reviewed = list(db.scalars(inputs.options(selectinload(Finding.quotes))))
+    snapshot = _decision_inputs(reviewed)
 
     # Stage 2: Propose (LLM, ≤10 candidates or empty list).
     jobs_service.set_job_stage(db, job, "cdd_proposing")
@@ -383,9 +400,10 @@ def execute_run_cdd_job(
     )
 
     # Stage 3: Deterministic code validation.
-    jobs_service.set_job_stage(db, job, "cdd_validating")
+    job.stage = "cdd_validating"
     stage3_valid: list[ValidatedCandidate] = []
     rejected_count = 0
+    rejected_rows = []
     for idx, cand in enumerate(proposed.candidates):
         valid_cand, reason = validate_cdd_candidate(
             raw_text=req.raw_text,
@@ -398,8 +416,7 @@ def execute_run_cdd_job(
             index=idx,
         )
         if valid_cand is None:
-            _persist_decision(
-                db,
+            rejected_rows.append(dict(
                 req=req,
                 job_id=job.id,
                 decision_text=cand.decision,
@@ -413,7 +430,7 @@ def execute_run_cdd_job(
                 validation_status="rejected",
                 rejection_reason=reason,
                 triggers=[],
-            )
+            ))
             rejected_count += 1
         else:
             stage3_valid.append(valid_cand)
@@ -438,7 +455,7 @@ def execute_run_cdd_job(
         critic_user = critic_prompt.user_template.format(
             fenced_request=fence_untrusted_text("client_request", req.raw_text),
             fenced_candidates=fence_untrusted_text(
-                "candidates", json.dumps(candidate_payload, indent=2)
+                "candidates", json.dumps(candidate_payload, separators=(",", ":"), ensure_ascii=False)
             ),
         )
         critic_user += "\n\n" + fence_untrusted_text("reviewed_findings", _format_reviewed_findings(reviewed))
@@ -458,8 +475,7 @@ def execute_run_cdd_job(
         for removed in critic_out.removed:
             orig = by_index.get(removed.candidate_index)
             if orig is not None:
-                _persist_decision(
-                    db,
+                rejected_rows.append(dict(
                     req=req,
                     job_id=job.id,
                     decision_text=orig.decision,
@@ -473,7 +489,7 @@ def execute_run_cdd_job(
                     validation_status="critic_removed",
                     rejection_reason=removed.reason.strip(),
                     triggers=orig.triggers,
-                )
+                ))
                 rejected_count += 1
 
         # Re-validate every kept/merged candidate in code; critic may NOT introduce new triggers.
@@ -502,8 +518,7 @@ def execute_run_cdd_job(
                 allowed_trigger_texts=allowed_triggers,
             )
             if revalidated is None:
-                _persist_decision(
-                    db,
+                rejected_rows.append(dict(
                     req=req,
                     job_id=job.id,
                     decision_text=kept.decision,
@@ -517,7 +532,7 @@ def execute_run_cdd_job(
                     validation_status="rejected",
                     rejection_reason=reason,
                     triggers=[],
-                )
+                ))
                 rejected_count += 1
             else:
                 surviving_ai.append(revalidated)
@@ -526,7 +541,16 @@ def execute_run_cdd_job(
     domain_matches = match_profile_domain_rules(raw_text=req.raw_text, profile_key=profile_key)
 
     # Stage 5: Rank combined accepted decisions (blocking first, then len(affects)).
-    jobs_service.set_job_stage(db, job, "cdd_ranking")
+    job.stage = "cdd_ranking"
+    if check_evidence:
+        current = db.scalars(inputs.with_for_update().execution_options(populate_existing=True))
+        if snapshot != _decision_inputs(current):
+            raise EvidenceChanged
+    by_key = {row.dedup_key: row for row in db.scalars(select(Decision).where(
+        Decision.owner_id == job.owner_id, Decision.request_id == req.id,
+    ))}
+    for rejected in rejected_rows:
+        _persist_decision(db, by_key=by_key, **rejected)
     rank_inputs: list[tuple[bool, int, str]] = [
         (vc.blocking, len(vc.affects), vc.decision) for vc in surviving_ai
     ]
@@ -538,6 +562,7 @@ def execute_run_cdd_job(
     for idx, vc in enumerate(surviving_ai):
         _persist_decision(
             db,
+            by_key=by_key,
             req=req,
             job_id=job.id,
             decision_text=vc.decision,
@@ -558,6 +583,7 @@ def execute_run_cdd_job(
     for d_idx, (rule_id, dtext, opts, why, affects, blocking, trigs) in enumerate(domain_matches):
         _persist_decision(
             db,
+            by_key=by_key,
             req=req,
             job_id=job.id,
             decision_text=dtext,
@@ -574,7 +600,10 @@ def execute_run_cdd_job(
         )
         accepted_count += 1
 
-    db.commit()
+    if check_evidence:
+        db.flush()  # Publish the decisions, work links and completion status together.
+    else:
+        db.commit()
     return accepted_count, rejected_count
 
 

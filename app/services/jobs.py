@@ -193,7 +193,9 @@ def recover_stuck_jobs(db: Session, *, lease_seconds: int) -> int:
     stuck = pipeline_repo.list_stuck_running_jobs(db, stale_before=stale_before)
     recovered = 0
     for job in stuck:
-        if job.attempt_count >= job.max_attempts:
+        # The UI resumes an interrupted interactive run through its own
+        # owner-scoped retry endpoint, which also publishes the work links.
+        if job.locked_by == "interactive" or job.attempt_count >= job.max_attempts:
             job.status = "failed"
             job.stage = "failed"
             job.error_code = "worker_lease_expired"

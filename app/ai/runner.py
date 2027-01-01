@@ -131,6 +131,7 @@ class StructuredLLMRunner:
         settings: Settings,
         *,
         max_transient_retries: int = 2,
+        interactive: bool = False,
         base_backoff_seconds: float = 0.5,
         sleep_fn: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
@@ -138,6 +139,7 @@ class StructuredLLMRunner:
         self._provider = provider
         self._settings = settings
         self._max_transient_retries = max_transient_retries
+        self._interactive = interactive
         self._base_backoff_seconds = base_backoff_seconds
         self._sleep = sleep_fn
         self._rng = rng or random.Random()  # noqa: S311 - jitter only, not security
@@ -197,7 +199,8 @@ class StructuredLLMRunner:
             summary, sources, input_tokens, output_tokens = research(
                 category,
                 self._settings.gemini_model,
-                self._settings.website_research_timeout_seconds,
+                min(3.0, self._settings.website_research_timeout_seconds) if self._interactive
+                else self._settings.website_research_timeout_seconds,
             )
         except Exception as exc:
             summary, sources = "", []
@@ -306,7 +309,8 @@ class StructuredLLMRunner:
             model=selected_model,
             temperature=self._settings.gemini_temperature,
             max_output_tokens=self._settings.gemini_max_output_tokens,
-            timeout_seconds=self._settings.gemini_timeout_seconds,
+            timeout_seconds=min(12.0, self._settings.gemini_timeout_seconds) if self._interactive
+            else self._settings.gemini_timeout_seconds,
         )
 
     def call_provider_with_retry_detached(
@@ -347,6 +351,8 @@ class StructuredLLMRunner:
                     "error_code": last_exc.code,
                 },
             )
+            if self._interactive and (elapsed_ms >= 3000 or isinstance(last_exc, LLMRateLimitError)):
+                break
             if retry_idx < self._max_transient_retries:
                 backoff = self._base_backoff_seconds * (2**retry_idx)
                 jitter = self._rng.uniform(0.0, backoff * 0.25)
@@ -441,6 +447,10 @@ class StructuredLLMRunner:
                 default_limit=self._settings.ai_daily_call_limit_per_user,
                 reserve_call=True,
             )
+            if self._interactive:
+                # Release the quota write lock before waiting for Gemini. Users can
+                # edit findings in a separate request while the critic is running.
+                db.commit()
             started = time.perf_counter()
             try:
                 response = self._provider.generate_structured(request)
@@ -509,6 +519,8 @@ class StructuredLLMRunner:
                     "error_code": last_exc.code,
                 },
             )
+            if self._interactive and (elapsed_ms >= 3000 or isinstance(last_exc, LLMRateLimitError)):
+                break
             if retry_idx < self._max_transient_retries:
                 backoff = self._base_backoff_seconds * (2**retry_idx)
                 jitter = self._rng.uniform(0.0, backoff * 0.25)
@@ -628,7 +640,8 @@ class StructuredLLMRunner:
             model=selected_model,
             temperature=0.0,
             max_output_tokens=self._settings.gemini_max_output_tokens,
-            timeout_seconds=self._settings.gemini_timeout_seconds,
+            timeout_seconds=min(12.0, self._settings.gemini_timeout_seconds) if self._interactive
+            else self._settings.gemini_timeout_seconds,
         )
         repair_response = self._call_with_retry(
             db,

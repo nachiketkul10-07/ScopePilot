@@ -45,7 +45,9 @@ export function GuidedDemoPanel() {
   const nextStep = DEMO_STEPS.find((s) => !completed[s.id]) || DEMO_STEPS[DEMO_STEPS.length - 1];
 
   return (
-    <div className="no-print fixed bottom-4 right-4 z-40 max-w-sm w-[calc(100vw-2rem)] sm:w-80">
+    <div className={location.pathname.startsWith('/app/new')
+      ? 'no-print mt-5 w-full max-w-sm'
+      : 'no-print fixed bottom-4 right-4 z-40 max-w-sm w-[calc(100vw-2rem)] sm:w-80'}>
       <div className="bg-navy text-white rounded-xl shadow-elevated border border-white/10 overflow-hidden">
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
           <button

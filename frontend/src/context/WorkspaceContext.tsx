@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError, getStoredToken, setStoredToken } from '../lib/api';
-import type { AuditEvent, RequestSummary, User } from '../types/api';
+import type { AuditEvent, Finding, RequestSummary, User } from '../types/api';
 
 interface Toast {
   id: string;
@@ -23,6 +23,9 @@ interface WorkspaceContextValue {
   selectRequest: (id: string) => void;
   refreshWorkspace: (preferredId?: string) => Promise<void>;
   resetDemoProject: () => Promise<void>;
+  openAnalysis: (project: RequestSummary, findings: Finding[]) => void;
+  takeFindings: (id: string) => Finding[] | undefined;
+  refreshProject: (id: string) => Promise<void>;
   pushToast: (type: Toast['type'], message: string) => void;
   toasts: Toast[];
   dismissToast: (id: string) => void;
@@ -52,6 +55,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [demoPanelOpen, setDemoPanelOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const refreshSequence = useRef(0);
+  const initialEvidence = useRef<{ id: string; rows: Finding[] } | null>(null);
+  const takeFindings = useCallback((id: string) => {
+    const saved = initialEvidence.current;
+    initialEvidence.current = null;
+    return saved?.id === id ? saved.rows : undefined;
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -132,6 +141,31 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(ACTIVE_REQ_KEY, id);
   }, []);
 
+  const openAnalysis = useCallback((project: RequestSummary, rows: Finding[]) => {
+    refreshSequence.current += 1;
+    initialEvidence.current = { id: project.id, rows };
+    setRequests(previous => [project, ...previous.filter(p => p.id !== project.id)]);
+    setLoading(false);
+    setError(null);
+    setSearchQuery('');
+    selectRequest(project.id);
+  }, [selectRequest]);
+
+  const latestProjectRead = useRef(new Map<string, number>());
+  const refreshProject = useCallback(async (id: string) => {
+    const sequence = (latestProjectRead.current.get(id) ?? 0) + 1;
+    latestProjectRead.current.set(id, sequence);
+    const workspace = refreshSequence.current;
+    const updated = await api.getRequest(id);
+    if (latestProjectRead.current.get(id) !== sequence || workspace !== refreshSequence.current) return;
+    setRequests(previous => previous.map(p => p.id === id ? updated : p));
+    void api.listAudit().then(events => {
+      if (workspace === refreshSequence.current && latestProjectRead.current.get(id) === sequence) {
+        setAuditEvents(events);
+      }
+    }).catch(() => {});
+  }, []);
+
   const resetDemoProject = useCallback(async () => {
     try {
       setLoading(true);
@@ -163,6 +197,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setDemoPanelOpen,
         selectRequest,
         refreshWorkspace,
+        refreshProject,
+        openAnalysis,
+        takeFindings,
         resetDemoProject,
         pushToast,
         toasts,
