@@ -31,6 +31,16 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://briefready:briefready@localhost:5432/briefready"
     )
 
+    @field_validator("database_url")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        # Neon / Render provide postgresql:// or postgres:// URLs; SQLAlchemy 2 uses psycopg v3.
+        if value.startswith("postgres://"):
+            return "postgresql+psycopg://" + value[len("postgres://") :]
+        if value.startswith("postgresql://") and "+psycopg" not in value:
+            return "postgresql+psycopg://" + value[len("postgresql://") :]
+        return value
+
     # Security & sessions
     secret_key: str = Field(
         default="dev-only-insecure-secret-change-in-production-32bytes",
