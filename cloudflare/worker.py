@@ -35,10 +35,21 @@ _ENV_KEYS = (
 def _sync_env(env: Any) -> None:
     if env is None:
         return
+    changed = False
     for key in _ENV_KEYS:
         value = getattr(env, key, None)
         if value is not None and str(value) != "":
-            os.environ[key] = str(value)
+            sval = str(value)
+            if os.environ.get(key) != sval:
+                os.environ[key] = sval
+                changed = True
+    if changed:
+        try:
+            from app.config import get_settings
+
+            get_settings.cache_clear()
+        except ImportError:
+            pass
 
 
 def _bind_d1_if_available(env: Any) -> None:
