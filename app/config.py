@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     gemini_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     gemini_max_output_tokens: int = Field(default=4096, ge=256, le=65536)
     gemini_timeout_seconds: float = Field(default=45.0, gt=1.0, le=300.0)
+    website_research_timeout_seconds: float = Field(default=10.0, gt=1.0, le=60.0)
+    website_research_cache_ttl_seconds: int = Field(default=86400, ge=0, le=604800)
     ai_daily_call_limit_per_user: int = Field(default=100, ge=1, le=10000)
     max_request_chars: int = Field(default=20000, ge=100, le=200000)
 

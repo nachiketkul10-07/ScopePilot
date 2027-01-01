@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -35,7 +36,9 @@ from app.models.pipeline import ClientRequest, Finding, FindingQuote
 from app.models.scope import BriefDraft, DecisionWorkItemLink, ScopeBaseline, WorkItem
 from app.repositories import pipeline as pipeline_repo
 from app.repositories.cdd import create_decision_with_triggers, decision_ids_using_rejected_evidence
+from app.schemas.pipeline import AnalysisOutputDTO, ExtractionOutputDTO
 from app.services.gap_decisions import decision_topic, gap_question
+from app.services.website_patterns import website_category
 from app.services.question_clarity import example_answer, needs_text_answer
 from app.services import audit as audit_service
 from app.services import acceptance_criteria as criteria_service
@@ -1859,7 +1862,100 @@ def analyse_request_adapter(
         provider = GeminiProvider(api_key=settings.gemini_api_key)
         runner = StructuredLLMRunner(provider=provider, settings=settings)
         try:
-            pipeline_service.execute_analyze_request_job(db, job=job, runner=runner)
+            prefetched_research: dict | None = None
+            raw_research: tuple[str, list[str], int, int, int] | None = None
+            category = website_category(req.raw_text, project.profile_key)
+
+            if (
+                runner.supports_concurrent_calls
+                and runner.remaining_daily_calls(db, owner_id=ctx.user.id) >= 2
+            ):
+                # Wave 1: run extract, analyze, and uncached website research concurrently
+                # (HTTP calls only on worker threads; all SQLAlchemy writes stay on main thread).
+                cached_research = runner.get_cached_website_research(category)
+                should_fetch_research = (
+                    cached_research is None
+                    and runner.can_run_live_website_research(
+                        db, owner_id=ctx.user.id, min_remaining_calls=5
+                    )
+                )
+                extract_prompt, extract_user = pipeline_service.build_extract_inputs(
+                    req=req, profile_key=project.profile_key
+                )
+                analyze_prompt, analyze_user = pipeline_service.build_analyze_inputs(
+                    req=req, profile_key=project.profile_key
+                )
+                extract_req = runner.build_request(
+                    prompt=extract_prompt,
+                    user_content=extract_user,
+                    response_schema=ExtractionOutputDTO,
+                )
+                analyze_req = runner.build_request(
+                    prompt=analyze_prompt,
+                    user_content=analyze_user,
+                    response_schema=AnalysisOutputDTO,
+                )
+                jobs_service.set_job_stage(db, job, "analyzing")
+                with ThreadPoolExecutor(max_workers=3 if should_fetch_research else 2) as executor:
+                    extract_future = executor.submit(
+                        runner.call_provider_with_retry_detached,
+                        request=extract_req,
+                        stage="extract",
+                    )
+                    analyze_future = executor.submit(
+                        runner.call_provider_with_retry_detached,
+                        request=analyze_req,
+                        stage="analyze",
+                    )
+                    research_future = (
+                        executor.submit(runner.run_website_research_detached, category)
+                        if should_fetch_research
+                        else None
+                    )
+                    ext_res = extract_future.result()
+                    ana_res = analyze_future.result()
+                    if research_future is not None:
+                        raw_research = research_future.result()
+
+                extracted = runner.finalize_detached_structured(
+                    db,
+                    request=extract_req,
+                    response=ext_res[0],
+                    failed_attempts=ext_res[1],
+                    error=ext_res[2],
+                    job_id=job.id,
+                    project_id=req.project_id,
+                    owner_id=req.owner_id,
+                    stage="extract",
+                    prompt=extract_prompt,
+                    response_schema=ExtractionOutputDTO,
+                )
+                analyzed = runner.finalize_detached_structured(
+                    db,
+                    request=analyze_req,
+                    response=ana_res[0],
+                    failed_attempts=ana_res[1],
+                    error=ana_res[2],
+                    job_id=job.id,
+                    project_id=req.project_id,
+                    owner_id=req.owner_id,
+                    stage="analyze",
+                    prompt=analyze_prompt,
+                    response_schema=AnalysisOutputDTO,
+                )
+                jobs_service.set_job_stage(db, job, "validating")
+                pipeline_service.persist_analysis_outputs(
+                    db,
+                    req=req,
+                    job_id=job.id,
+                    extracted=extracted,
+                    analyzed=analyzed,
+                )
+                if cached_research is not None:
+                    prefetched_research = cached_research
+            else:
+                pipeline_service.execute_analyze_request_job(db, job=job, runner=runner)
+
             jobs_service.mark_job_succeeded(db, job)
 
             # Run real Gemini CDD (propose -> validate -> critic -> re-validate -> rules -> rank).
@@ -1873,11 +1969,27 @@ def analyse_request_adapter(
                 max_attempts=settings.job_max_attempts,
             )
             try:
+                if raw_research is not None and runner.remaining_daily_calls(
+                    db, owner_id=ctx.user.id
+                ) >= 3:
+                    prefetched_research = runner.record_website_research_result(
+                        db,
+                        job=cdd_job,
+                        category=category,
+                        summary=raw_research[0],
+                        sources=raw_research[1],
+                        input_tokens=raw_research[2],
+                        output_tokens=raw_research[3],
+                        latency_ms=raw_research[4],
+                    )
+                elif raw_research is not None:
+                    prefetched_research = {"status": "unavailable", "sources": [], "summary": ""}
                 cdd_service.execute_run_cdd_job(
                     db,
                     job=cdd_job,
                     runner=runner,
                     critic_model=settings.gemini_critic_model,
+                    prefetched_research=prefetched_research,
                 )
                 jobs_service.mark_job_succeeded(db, cdd_job)
             except Exception as cdd_exc:
