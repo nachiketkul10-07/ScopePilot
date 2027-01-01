@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: scopepilot-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:///./scopepilot.db
+      - key: ALLOWED_ORIGINS
+        value: https://scopepilot-8ev.pages.dev,https://scopepilot.pages.dev,http://localhost:5173,http://127.0.0.1:5173
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_CRITIC_MODEL
+        value: gemini-3.5-flash-lite
