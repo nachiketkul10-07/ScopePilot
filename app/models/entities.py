@@ -29,7 +29,7 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    daily_ai_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    daily_ai_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     created_at: Mapped[datetime] = mapped_column(AwareDateTime, nullable=False, default=utcnow)
 
     sessions: Mapped[list[UserSession]] = relationship(
