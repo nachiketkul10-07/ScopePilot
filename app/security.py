@@ -14,23 +14,34 @@ try:
 except ImportError:  # pragma: no cover - Pyodide / Cloudflare Python Workers fallback
     _password_hasher = None
 
-_PBKDF2_ITERATIONS = 10_000  # Kept fast for Cloudflare Workers Free 10 ms CPU budget; local uses Argon2id.
+_PBKDF2_ITERATIONS = 1_000  # Pure-Python fallback for Pyodide Workers Free 10 ms CPU budget; local uses Argon2id.
 _PBKDF2_PREFIX = "pbkdf2_sha256$"
 
 
+def _pbkdf2_sha256_hex(password: str, salt: str, iterations: int) -> str:
+    """Use hashlib.pbkdf2_hmac when present, else pure-Python HMAC-SHA256 stretching."""
+    pw_bytes = password.encode("utf-8")
+    salt_bytes = salt.encode("utf-8")
+    fn = getattr(hashlib, "pbkdf2_hmac", None)
+    if fn is not None:
+        return fn("sha256", pw_bytes, salt_bytes, iterations).hex()
+    dk = hmac.new(pw_bytes, salt_bytes, hashlib.sha256).digest()
+    for _ in range(max(1, iterations - 1)):
+        dk = hmac.new(pw_bytes, dk, hashlib.sha256).digest()
+    return dk.hex()
+
+
 def hash_password(password: str) -> str:
-    """Hash a password with Argon2id (or stdlib PBKDF2-HMAC-SHA256 in Pyodide)."""
+    """Hash a password with Argon2id (or salted HMAC-SHA256 fallback in Pyodide)."""
     if _password_hasher is not None:
         return _password_hasher.hash(password)
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS
-    ).hex()
+    digest = _pbkdf2_sha256_hex(password, salt, _PBKDF2_ITERATIONS)
     return f"{_PBKDF2_PREFIX}{_PBKDF2_ITERATIONS}${salt}${digest}"
 
 
 def verify_password(password_hash: str, password: str) -> bool:
-    """Verify a password against an Argon2id or PBKDF2 hash without raising on mismatch."""
+    """Verify a password against an Argon2id or PBKDF2/HMAC fallback hash."""
     if password_hash.startswith(_PBKDF2_PREFIX):
         try:
             parts = password_hash.split("$")
@@ -39,9 +50,7 @@ def verify_password(password_hash: str, password: str) -> bool:
             iterations = int(parts[1])
             salt = parts[2]
             expected = parts[3]
-            actual = hashlib.pbkdf2_hmac(
-                "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
-            ).hex()
+            actual = _pbkdf2_sha256_hex(password, salt, iterations)
             return hmac.compare_digest(actual, expected)
         except (ValueError, TypeError):
             return False
