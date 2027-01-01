@@ -213,3 +213,164 @@ def test_gemini_provider_missing_key_and_schema_compat() -> None:
         max_output_tokens=1024,
     )
     assert cfg.response_mime_type == "application/json"
+
+
+def test_website_research_cooldown_expiry_concurrency_and_no_quota_burn(
+    db_session: Session,
+    test_settings: Settings,
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime
+
+    from app.ai import runner as runner_mod
+    from app.models.pipeline import AIUsageDaily, Job
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()
+
+
+    user, project = _seed_user_project(db_session)
+    job = Job(
+        owner_id=user.id,
+        project_id=project.id,
+        job_type="run_cdd",
+        idempotency_key="res-c3-cooldown",
+        status="running",
+        stage="researching",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    calls = 0
+
+    class QuotaFailProvider(FakeLLMProvider):
+        provider_name = "fake-c3-quota"
+
+        def research_website_patterns(self, category: str, model: str, timeout: float):
+            nonlocal calls
+            calls += 1
+            err = RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
+            err.code = 429  # type: ignore[attr-defined]
+            err.status = "RESOURCE_EXHAUSTED"  # type: ignore[attr-defined]
+            raise err
+
+    runner = StructuredLLMRunner(QuotaFailProvider([]), test_settings)
+    assert runner.can_run_live_website_research(db_session, owner_id=user.id) is True
+
+    # 429 activates cooldown and never consumes daily quota.
+    r1 = runner.research_website_patterns(db_session, job=job, category="bakery")
+    assert r1 == {"status": "unavailable", "sources": [], "summary": ""}
+    assert calls == 1
+    assert runner.can_run_live_website_research(db_session, owner_id=user.id) is False
+    usage = db_session.get(AIUsageDaily, (user.id, datetime.now(UTC).date()))
+    assert usage is None or usage.call_count == 0
+
+    # Concurrent detached calls during cooldown skip the provider cleanly.
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(lambda _: runner.run_website_research_detached("bakery"), range(4)))
+    assert all(res[0] == "" and res[1] == [] for res in results)
+    assert calls == 1
+
+    # Once cooldown expires, provider is called again.
+    key = ("fake-c3-quota", test_settings.gemini_model)
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL[key] = time.monotonic() - 1.0
+    assert runner.can_run_live_website_research(db_session, owner_id=user.id) is True
+    runner.run_website_research_detached("bakery")
+    assert calls == 2
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()
+
+
+def test_website_research_success_accounting_preserved(
+    db_session: Session,
+    test_settings: Settings,
+) -> None:
+    from datetime import UTC, datetime
+
+    from app.ai import runner as runner_mod
+    from app.models.pipeline import AIUsageDaily, Job
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()
+
+    user, project = _seed_user_project(db_session)
+    job = Job(
+        owner_id=user.id,
+        project_id=project.id,
+        job_type="run_cdd",
+        idempotency_key="res-c3-success",
+        status="running",
+        stage="researching",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    class OkResearchProvider(FakeLLMProvider):
+        provider_name = "fake-c3-ok"
+
+        def research_website_patterns(self, category: str, model: str, timeout: float):
+            return "Common pickup and checkout flows.", ["https://example.com/bakery"], 120, 45
+
+    runner = StructuredLLMRunner(OkResearchProvider([]), test_settings)
+    res = runner.research_website_patterns(db_session, job=job, category="bakery")
+    assert res == {
+        "status": "researched",
+        "sources": ["https://example.com/bakery"],
+        "summary": "Common pickup and checkout flows.",
+    }
+    usage = db_session.get(AIUsageDaily, (user.id, datetime.now(UTC).date()))
+    assert usage is not None and usage.call_count == 1 and usage.tokens_used == 165
+    ai_call = db_session.query(AICall).filter_by(stage="website_research").one()
+    assert ai_call.outcome == "succeeded" and ai_call.error_code is None
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()
+
+
+def test_website_research_single_flight_on_cold_burst(
+    test_settings: Settings,
+) -> None:
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.ai import runner as runner_mod
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()
+
+    lock = threading.Lock()
+    calls = 0
+
+    class SlowFailProvider(FakeLLMProvider):
+        provider_name = "fake-c31-burst"
+
+        def research_website_patterns(self, category: str, model: str, timeout: float):
+            nonlocal calls
+            with lock:
+                calls += 1
+            time.sleep(0.08)
+            err = RuntimeError("429 RESOURCE_EXHAUSTED")
+            err.code = 429  # type: ignore[attr-defined]
+            err.status = "RESOURCE_EXHAUSTED"  # type: ignore[attr-defined]
+            raise err
+
+    runner = StructuredLLMRunner(SlowFailProvider([]), test_settings)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(lambda _: runner.run_website_research_detached("bakery"), range(4)))
+
+    assert all(res[0] == "" and res[1] == [] for res in results)
+    # Single-flight + cooldown guarantee at most 1 provider call under a 4-way cold burst.
+    assert calls == 1
+
+    with runner_mod._RESEARCH_COOLDOWN_LOCK:
+        runner_mod._RESEARCH_COOLDOWN_UNTIL.clear()
+        runner_mod._RESEARCH_IN_FLIGHT.clear()

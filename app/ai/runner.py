@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -34,6 +35,24 @@ from app.services import website_patterns
 
 logger = logging.getLogger(__name__)
 TModel = TypeVar("TModel", bound=BaseModel)
+
+# Process-local cooldown and single-flight guard for optional website_research.
+_RESEARCH_COOLDOWN_SECONDS = 900.0
+_RESEARCH_COOLDOWN_LOCK = threading.Lock()
+_RESEARCH_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
+_RESEARCH_IN_FLIGHT: set[tuple[str, str]] = set()
+
+
+def _classify_research_error(exc: Exception) -> tuple[str, bool]:
+    """Classify optional grounding errors into (safe_error_code, should_cooldown)."""
+    status_code = getattr(exc, "code", None)
+    status_text = str(getattr(exc, "status", "") or "").upper()
+    msg = str(exc).upper()
+    if status_code == 429 or "RESOURCE_EXHAUSTED" in status_text or "QUOTA" in msg:
+        return "research_quota_exhausted", True
+    if status_code in {400, 403, 404} or "NOT SUPPORTED" in msg or "INVALID_ARGUMENT" in status_text:
+        return "research_unsupported", True
+    return "research_unavailable", False
 
 
 def _check_and_increment_daily_usage(
@@ -152,6 +171,10 @@ class StructuredLLMRunner:
     ) -> bool:
         if getattr(self._provider, "research_website_patterns", None) is None:
             return False
+        cooldown_key = (self._provider.provider_name, self._settings.gemini_model)
+        with _RESEARCH_COOLDOWN_LOCK:
+            if time.monotonic() < _RESEARCH_COOLDOWN_UNTIL.get(cooldown_key, 0.0):
+                return False
         # Search is optional. Reserve quota for the proposer and critic first.
         return self.remaining_daily_calls(db, owner_id=owner_id) >= min_remaining_calls
 
@@ -160,6 +183,14 @@ class StructuredLLMRunner:
         research = getattr(self._provider, "research_website_patterns", None)
         if research is None:
             return "", [], 0, 0, 0
+        cooldown_key = (self._provider.provider_name, self._settings.gemini_model)
+        with _RESEARCH_COOLDOWN_LOCK:
+            if (
+                time.monotonic() < _RESEARCH_COOLDOWN_UNTIL.get(cooldown_key, 0.0)
+                or cooldown_key in _RESEARCH_IN_FLIGHT
+            ):
+                return "", [], 0, 0, 0
+            _RESEARCH_IN_FLIGHT.add(cooldown_key)
         started = time.perf_counter()
         input_tokens = output_tokens = 0
         try:
@@ -168,8 +199,24 @@ class StructuredLLMRunner:
                 self._settings.gemini_model,
                 self._settings.website_research_timeout_seconds,
             )
-        except Exception:
+        except Exception as exc:
             summary, sources = "", []
+            error_code, should_cooldown = _classify_research_error(exc)
+            if should_cooldown:
+                with _RESEARCH_COOLDOWN_LOCK:
+                    _RESEARCH_COOLDOWN_UNTIL[cooldown_key] = time.monotonic() + _RESEARCH_COOLDOWN_SECONDS
+            logger.warning(
+                "optional_website_research_failed",
+                extra={
+                    "provider": self._provider.provider_name,
+                    "model": self._settings.gemini_model,
+                    "error_code": error_code,
+                    "cooldown_applied": should_cooldown,
+                },
+            )
+        finally:
+            with _RESEARCH_COOLDOWN_LOCK:
+                _RESEARCH_IN_FLIGHT.discard(cooldown_key)
         latency_ms = int((time.perf_counter() - started) * 1000)
         return summary, sources, input_tokens, output_tokens, latency_ms
 
@@ -186,18 +233,19 @@ class StructuredLLMRunner:
         latency_ms: int,
     ) -> dict:
         """Persist website research usage/audit metadata and update the TTL cache."""
-        _check_and_increment_daily_usage(
-            db,
-            owner_id=job.owner_id,
-            default_limit=self._settings.ai_daily_call_limit_per_user,
-            tokens_delta=input_tokens + output_tokens,
-            reserve_call=True,
-        )
         ok = bool(summary and sources)
-        if ok and self._settings.website_research_cache_ttl_seconds > 0:
-            website_patterns.set_cached_research(
-                category, self._settings.gemini_model, summary, sources
+        if ok:
+            _check_and_increment_daily_usage(
+                db,
+                owner_id=job.owner_id,
+                default_limit=self._settings.ai_daily_call_limit_per_user,
+                tokens_delta=input_tokens + output_tokens,
+                reserve_call=True,
             )
+            if self._settings.website_research_cache_ttl_seconds > 0:
+                website_patterns.set_cached_research(
+                    category, self._settings.gemini_model, summary, sources
+                )
         _record_ai_call(
             db,
             job_id=job.id,
