@@ -182,7 +182,7 @@ def get_authenticated_context(
     session = sessions_repo.get_active_by_token_hash(db, token_hash=token_hash, now=now)
     if session is None:
         return None
-    user = users_repo.get_by_id(db, session.user_id)
+    user = session.user
     if user is None:
         return None
     session.last_seen_at = now

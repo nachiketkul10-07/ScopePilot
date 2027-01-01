@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, getStoredToken } from '../lib/api';
 import type { Decision, DecisionsWorkspace } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { DependencyFlowGraph } from '../components/DependencyFlowGraph';
@@ -48,7 +48,9 @@ function jumpToQuestion(id: string) {
 }
 
 export function DecisionWorkspacePage() {
-  const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
+  const { activeRequest, activeRequestId, loading: workspaceLoading, refreshWorkspace, pushToast } = useWorkspace();
+  const requestId = activeRequest?.id ?? (workspaceLoading && getStoredToken() ? activeRequestId : null);
+  const loadSequence = useRef(0);
   const [searchParams] = useSearchParams();
   const requestedQuestion = searchParams.get('question');
   const [ws, setWs] = useState<DecisionsWorkspace | null>(null);
@@ -90,29 +92,24 @@ export function DecisionWorkspacePage() {
     });
   };
 
-  const activeRequestId = activeRequest?.id ?? null;
-  const loadSeqRef = useRef(0);
-
   const loadWorkspace = useCallback(async () => {
-    if (!activeRequestId) return;
-    const seq = ++loadSeqRef.current;
+    if (!requestId) return;
+    const sequence = ++loadSequence.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getDecisions(activeRequestId);
-      // Ignore stale responses if the user switched requests mid-flight.
-      if (seq !== loadSeqRef.current) return;
-      setWs(data);
+      const data = await api.getDecisions(requestId);
+      if (loadSequence.current === sequence) setWs(data);
     } catch (err) {
-      if (seq !== loadSeqRef.current) return;
-      setError(err instanceof Error ? err.message : 'Could not load the project questions.');
+      if (loadSequence.current === sequence) setError(err instanceof Error ? err.message : 'Could not load the project questions.');
     } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
+      if (loadSequence.current === sequence) setLoading(false);
     }
-  }, [activeRequestId]);
+  }, [requestId]);
 
   useEffect(() => {
-    loadWorkspace();
+    void loadWorkspace();
+    return () => { loadSequence.current += 1; };
   }, [loadWorkspace]);
 
   useEffect(() => {
@@ -171,6 +168,7 @@ export function DecisionWorkspacePage() {
   };
 
   if (!activeRequest) {
+    if (workspaceLoading) return <SkeletonList rows={4} />;
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to see what to ask the client.</div>;
   }
 
@@ -208,7 +206,7 @@ export function DecisionWorkspacePage() {
         <div className="rounded-xl border border-missing-border bg-missing-bg p-4 text-xs text-missing-text">{error}</div>
       )}
 
-      {loading || !ws ? (
+      {loading || !ws || ws.request_id !== activeRequest.id ? (
         <SkeletonList rows={4} />
       ) : (
         <>

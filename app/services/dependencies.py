@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 
 from app.errors import ConflictError, NotFoundError, ValidationAppError
 from app.models.cdd import Decision
@@ -276,16 +276,7 @@ def list_work_items_with_status(
         excluded_decision_ids = decision_ids_using_rejected_evidence(
             db, owner_id=owner_id, project_id=project_id
         )
-    items = list(
-        db.execute(
-            select(WorkItem)
-            .options(selectinload(WorkItem.links))
-            .where(WorkItem.owner_id == owner_id, WorkItem.project_id == project_id)
-            .order_by(WorkItem.created_at.asc())
-        )
-        .scalars()
-        .all()
-    )
+    items = load_work_items(db, owner_id=owner_id, project_id=project_id)
     decisions_map = {
         d.id: d
         for d in db.execute(
@@ -298,11 +289,30 @@ def list_work_items_with_status(
         .all()
     }
 
-    groups: dict[str, list[WorkItem]] = {}
     rejected_findings = set(db.scalars(select(Finding.id).where(
         Finding.owner_id == owner_id, Finding.project_id == project_id,
         Finding.review_status == "rejected",
     )))
+    return compute_work_item_views(items, decisions_map, excluded_decision_ids, rejected_findings,
+                                   group_equivalent_titles=group_equivalent_titles)
+
+
+def load_work_items(db: Session, *, owner_id: uuid.UUID, project_id: uuid.UUID) -> list[WorkItem]:
+    return list(db.execute(
+        select(WorkItem).options(joinedload(WorkItem.links))
+        .where(WorkItem.owner_id == owner_id, WorkItem.project_id == project_id)
+        .order_by(WorkItem.created_at.asc())
+        .execution_options(populate_existing=True)
+    ).unique().scalars().all())
+
+
+def compute_work_item_views(
+    items: list[WorkItem], decisions_map: dict[uuid.UUID, Decision],
+    excluded_decision_ids: set[uuid.UUID], rejected_findings: set[uuid.UUID], *,
+    group_equivalent_titles: bool = False,
+) -> list[ComputedWorkItemView]:
+    """Compute the same readiness from already loaded, owner-scoped graph data."""
+    groups: dict[str, list[WorkItem]] = {}
     for item in items:
         if item.source_finding_id in rejected_findings and not item.links:
             continue

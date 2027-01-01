@@ -12,9 +12,18 @@ from app.models.pipeline import Finding, FindingQuote
 
 
 def decision_ids_using_rejected_evidence(
-    db: Session, *, owner_id: uuid.UUID, project_id: uuid.UUID
+    db: Session, *, owner_id: uuid.UUID, project_id: uuid.UUID,
+    rejected_finding_ids: set[uuid.UUID] | None = None,
 ) -> set[uuid.UUID]:
     """Find AI decisions whose triggers overlap a rejected finding in the same message."""
+    rejected = rejected_finding_ids
+    if rejected is None:
+        rejected = set(db.scalars(select(Finding.id).where(
+            Finding.owner_id == owner_id, Finding.project_id == project_id,
+            Finding.review_status == "rejected",
+        )))
+    if not rejected:
+        return set()
     ids = set(db.scalars(
         select(Decision.id)
         .join(DecisionTrigger, DecisionTrigger.decision_id == Decision.id)
@@ -37,10 +46,6 @@ def decision_ids_using_rejected_evidence(
         )
         .distinct()
     ))
-    rejected = db.scalars(select(Finding.id).where(
-        Finding.owner_id == owner_id, Finding.project_id == project_id,
-        Finding.review_status == "rejected",
-    )).all()
     if rejected:
         ids.update(db.scalars(select(Decision.id).where(
             Decision.owner_id == owner_id, Decision.project_id == project_id,

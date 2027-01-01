@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models.entities import LoginAttempt, UserSession
 
@@ -37,7 +37,7 @@ def get_active_by_token_hash(
     token_hash: str,
     now: datetime,
 ) -> UserSession | None:
-    stmt = select(UserSession).where(
+    stmt = select(UserSession).options(joinedload(UserSession.user)).where(
         and_(
             UserSession.token_hash == token_hash,
             UserSession.revoked_at.is_(None),

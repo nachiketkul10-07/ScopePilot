@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError, getStoredToken, setStoredToken } from '../lib/api';
 import type { AuditEvent, RequestSummary, User } from '../types/api';
 
@@ -51,6 +51,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [demoPanelOpen, setDemoPanelOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const refreshSequence = useRef(0);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -73,48 +74,49 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('scopepilot_user', JSON.stringify(res.user));
       return null;
     }
-    try {
-      return await api.listRequests();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setStoredToken(null);
-        localStorage.removeItem('scopepilot_user');
-        localStorage.removeItem(ACTIVE_REQ_KEY);
-        setUser(null);
-        window.location.assign('/login');
-        throw err;
-      } else {
-        throw err;
-      }
-    }
   }, []);
 
   const refreshWorkspace = useCallback(
     async (preferredId?: string) => {
+      const sequence = ++refreshSequence.current;
       setError(null);
       try {
-        const existingRequests = await ensureSession();
-        const [reqs, audits] = await Promise.all([
-          existingRequests ?? api.listRequests(),
-          api.listAudit(),
+        await ensureSession();
+        await Promise.all([
+          api.listRequests().then((reqs) => {
+            if (refreshSequence.current !== sequence) return;
+            setRequests(reqs);
+            const selected = preferredId && reqs.some((r) => r.id === preferredId)
+              ? preferredId
+              : activeRequestId && reqs.some((r) => r.id === activeRequestId)
+                ? activeRequestId
+                : reqs[0]?.id || null;
+            setActiveRequestId(selected);
+            if (selected) localStorage.setItem(ACTIVE_REQ_KEY, selected);
+            else localStorage.removeItem(ACTIVE_REQ_KEY);
+            // The project is usable as soon as its data arrives; audit notifications load independently.
+            setLoading(false);
+          }),
+          api.listAudit().then((audits) => {
+            if (refreshSequence.current === sequence) setAuditEvents(audits);
+          }),
         ]);
-        setRequests(reqs);
-        setAuditEvents(audits);
-
-        const chosen =
-          preferredId && reqs.some((r) => r.id === preferredId)
-            ? preferredId
-            : activeRequestId && reqs.some((r) => r.id === activeRequestId)
-              ? activeRequestId
-              : reqs[0]?.id || null;
-
-        setActiveRequestId(chosen);
-        if (chosen) localStorage.setItem(ACTIVE_REQ_KEY, chosen);
       } catch (err) {
+        if (refreshSequence.current !== sequence) return;
+        if (err instanceof ApiError && err.status === 401) {
+          // Invalidate any other response still in flight before clearing the session.
+          refreshSequence.current += 1;
+          setStoredToken(null);
+          localStorage.removeItem('scopepilot_user');
+          localStorage.removeItem(ACTIVE_REQ_KEY);
+          setUser(null);
+          window.location.assign('/login');
+          return;
+        }
         const msg = err instanceof Error ? err.message : 'Failed to load workspace.';
         setError(msg);
       } finally {
-        setLoading(false);
+        if (refreshSequence.current === sequence) setLoading(false);
       }
     },
     [activeRequestId, ensureSession],

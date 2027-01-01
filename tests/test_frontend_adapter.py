@@ -3,6 +3,38 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+
+
+def test_workspace_refresh_query_budget_and_scope_history(client, db_engine) -> None:
+    project_id = client.get("/api/v1/requests").json()[0]["id"]
+    path = f"/api/v1/requests/{project_id}"
+    before = client.get(f"{path}/decisions").json()
+    approved = client.post(f"{path}/baselines", json={"confirm": True}).json()
+    comparisons = client.post(f"/api/v1/baselines/{approved['id']}/compare", json={"message": "Please also add home delivery."})
+    assert comparisons.status_code == 200
+    changes = comparisons.json()
+    assert changes
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db_engine, "before_cursor_execute", record)
+    try:
+        response = client.get("/api/v1/requests")
+        assert response.status_code == 200
+        counts = response.json()[0]["counts"]
+        assert counts["scope_changes"] == len(changes)
+        assert counts["pending_changes"] == sum(c["verdict"] == "proposed" and c["kind"] != "unchanged" for c in changes)
+        assert len(statements) <= 15
+        statements.clear()
+        response = client.get(f"{path}/decisions")
+        assert response.status_code == 200
+        assert response.json()["decisions"] == before["decisions"]
+        assert len(statements) <= 12
+    finally:
+        event.remove(db_engine, "before_cursor_execute", record)
 
 
 def test_generated_criteria_use_ai_and_cache_only_current_scope(client, test_settings, monkeypatch) -> None:
