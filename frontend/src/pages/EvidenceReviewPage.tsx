@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   Edit3,
+  Flame,
   History,
   Plus,
   Quote,
@@ -17,6 +18,8 @@ import type { AuditEvent, Finding } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { computeCoverageHeatmap } from '../features/heatmap/coverageHeatmap';
+import { CoverageHeatmapPanel } from '../features/heatmap/CoverageHeatmapPanel';
 
 type FilterTab = 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
 
@@ -35,6 +38,7 @@ export function EvidenceReviewPage() {
   const [editStatement, setEditStatement] = useState('');
   const [editExplanation, setEditExplanation] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [sourceView, setSourceView] = useState<'quote' | 'heatmap'>('quote');
   const [manualForm, setManualForm] = useState({
     type: 'feature',
     status: 'confirmed',
@@ -89,6 +93,23 @@ export function EvidenceReviewPage() {
       (ev) => ev.entity === 'finding' && ev.entity_id === selectedFinding.id,
     );
   }, [auditEvents, selectedFinding]);
+
+  const heatmapSummary = useMemo(
+    () => computeCoverageHeatmap(activeRequest?.original_text || '', findings),
+    [activeRequest?.original_text, findings],
+  );
+
+  const handleAddFromSentence = (sentenceQuote: string) => {
+    setManualForm({
+      type: 'feature',
+      status: 'confirmed',
+      statement: '',
+      explanation: 'Added from unanalyzed sentence in Coverage Heatmap.',
+      quote: sentenceQuote,
+    });
+    setShowAddForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -338,20 +359,56 @@ export function EvidenceReviewPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Immutable Source Document */}
         <div className="lg:col-span-5 lg:sticky lg:top-20 bg-surface border border-line rounded-2xl p-6 shadow-card flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
             <div className="flex items-center gap-2">
               <Quote className="w-4 h-4 text-teal" />
               <span className="text-xs font-semibold text-navy uppercase tracking-wider">Original Client Message</span>
             </div>
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-teal-dark bg-teal-tint px-2 py-0.5 rounded border border-teal-border">
-              <ShieldCheck className="w-3 h-3" />
-              <span>VERBATIM</span>
-            </span>
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex items-center rounded-lg border border-line bg-canvas p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSourceView('quote')}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                    sourceView === 'quote' ? 'bg-navy text-white' : 'text-ink-muted hover:text-navy'
+                  }`}
+                >
+                  Quote
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceView('heatmap')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                    sourceView === 'heatmap' ? 'bg-teal text-white' : 'text-ink-muted hover:text-navy'
+                  }`}
+                >
+                  <Flame className="w-2.5 h-2.5" />
+                  <span>Heatmap</span>
+                </button>
+              </div>
+              <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] text-teal-dark bg-teal-tint px-2 py-0.5 rounded border border-teal-border">
+                <ShieldCheck className="w-3 h-3" />
+                <span>VERBATIM</span>
+              </span>
+            </div>
           </div>
 
-          <p className="font-serif text-[17px] leading-[1.8] text-navy whitespace-pre-wrap">
-            “{renderHighlightedSource()}”
-          </p>
+          {sourceView === 'heatmap' ? (
+            <CoverageHeatmapPanel
+              summary={heatmapSummary}
+              selectedFindingId={selectedId}
+              onSelectFinding={(fid) => {
+                setFilter('all');
+                setSelectedId(fid);
+                cardRefs.current[fid]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+              onAddFromSentence={handleAddFromSentence}
+            />
+          ) : (
+            <p className="font-serif text-[17px] leading-[1.8] text-navy whitespace-pre-wrap">
+              “{renderHighlightedSource()}”
+            </p>
+          )}
 
           <div className="pt-3 border-t border-line flex flex-col gap-1.5 text-[11px] text-ink-muted">
             <div className="font-mono truncate">SHA-256: {activeRequest.text_hash}</div>

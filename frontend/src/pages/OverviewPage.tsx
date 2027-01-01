@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -15,15 +15,44 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { RequestSummary } from '../types/api';
+import type { AlignmentSession, Finding, RequestSummary } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonOverview } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { computeReadinessReport } from '../features/readiness/readinessMetrics';
+import { ScopeReadinessWidget } from '../features/readiness/ScopeReadinessWidget';
 
 export function OverviewPage() {
   const { activeRequest, requests, loading, error, selectRequest, refreshWorkspace, resetDemoProject, pushToast } = useWorkspace();
   const [deleteTarget, setDeleteTarget] = useState<RequestSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [readinessFindings, setReadinessFindings] = useState<Finding[] | null>(null);
+  const [readinessAlignment, setReadinessAlignment] = useState<AlignmentSession | null>(null);
+
+  useEffect(() => {
+    if (!activeRequest) {
+      setReadinessFindings(null);
+      setReadinessAlignment(null);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.listFindings(activeRequest.id).catch(() => null),
+      api.getAlignment(activeRequest.id).then((res) => res.session).catch(() => null),
+    ]).then(([f, a]) => {
+      if (cancelled) return;
+      setReadinessFindings(f);
+      setReadinessAlignment(a);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRequest?.id, activeRequest?.counts.findings_total, activeRequest?.counts.open_decisions]);
+
+  const readinessReport = useMemo(
+    () => (activeRequest ? computeReadinessReport(activeRequest, readinessFindings, readinessAlignment) : null),
+    [activeRequest, readinessFindings, readinessAlignment],
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -162,6 +191,9 @@ export function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      {/* Scope Readiness Gauge & Risk Breakdown */}
+      {readinessReport && <ScopeReadinessWidget report={readinessReport} />}
 
       {/* KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
