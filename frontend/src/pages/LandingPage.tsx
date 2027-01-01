@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'framer-motion';
 import { ArrowRight, ChevronDown, Pause, Play, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { HeroIntroSection } from '../components/landing/HeroIntroSection';
 import type { SpeakerId, SpeakingState } from '../components/landing/ScopePilot3DStage';
 
 type ClipKey = 'intro' | 'maya' | 'rohan' | 'kabir' | 'sam' | 'sam_evidence' | 'sam_decision' | 'sam_baseline' | 'outro';
@@ -376,7 +377,9 @@ export function LandingPage() {
 
     const fromTop = progressRef.current < 0.22 || progressRef.current >= 0.9;
     if (fromTop) {
-      if (!(await smoothScrollToProgress(0, progressRef.current > 0.05 ? 900 : 10, runId))) return;
+      const trackTop = storyTrackRef.current?.offsetTop ?? 0;
+      const distToStoryStart = Math.abs(window.scrollY - trackTop);
+      if (!(await smoothScrollToProgress(0, distToStoryStart > 24 ? 1050 : progressRef.current > 0.05 ? 900 : 10, runId))) return;
       if (!(await playClipAsync('intro', runId))) return;
       if (!(await waitMs(80, runId))) return;
       if (!(await playClipAsync('maya', runId))) return;
@@ -556,6 +559,12 @@ export function LandingPage() {
     draggingRef.current = false;
   };
 
+  const scrollToStory = () => {
+    const track = storyTrackRef.current;
+    if (!track) return;
+    track.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     cancelAutoPlay();
@@ -624,6 +633,9 @@ export function LandingPage() {
           </Link>
         </div>
       </header>
+
+      {/* Friendly editorial 3D hero section leading smoothly into the existing 3D story */}
+      <HeroIntroSection onScrollToStory={scrollToStory} />
 
       {/* FULL-PAGE, SILKY-FAST 3D STUDIO SCROLL */}
       <section
