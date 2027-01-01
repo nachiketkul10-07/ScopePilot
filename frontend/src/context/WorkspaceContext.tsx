@@ -71,10 +71,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setStoredToken(res.access_token);
       setUser(res.user);
       localStorage.setItem('scopepilot_user', JSON.stringify(res.user));
-      return;
+      return null;
     }
     try {
-      await api.listRequests();
+      return await api.listRequests();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
@@ -93,8 +93,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     async (preferredId?: string) => {
       setError(null);
       try {
-        await ensureSession();
-        const [reqs, audits] = await Promise.all([api.listRequests(), api.listAudit()]);
+        const existingRequests = await ensureSession();
+        const [reqs, audits] = await Promise.all([
+          existingRequests ?? api.listRequests(),
+          api.listAudit(),
+        ]);
         setRequests(reqs);
         setAuditEvents(audits);
 
