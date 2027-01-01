@@ -31,7 +31,7 @@ function WorkspaceLayout() {
 export function App() {
   return (
     <BrowserRouter>
-      <Routes><Route path="/" element={<CustomCursor />} /><Route path="*" element={null} /></Routes>
+      <CustomCursor />
       <Routes>
         <Route path="/login" element={<AuthPage />} />
         <Route path="/register" element={<AuthPage key="register" register />} />
