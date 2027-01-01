@@ -125,11 +125,11 @@ try:
                         try:
                             import traceback
 
-                            from app.api.v1.frontend_adapter import demo_login
+                            from app.api.v1.auth import demo as demo_endpoint
                             from app.config import get_settings
 
                             with db_session.get_sessionmaker()() as s:
-                                out = demo_login(db=s, settings=get_settings())
+                                out = demo_endpoint(db=s, settings=get_settings())
                             diag["demo_ok"] = True
                             diag["demo_keys"] = sorted(out.keys()) if isinstance(out, dict) else type(out).__name__
                         except Exception as exc:

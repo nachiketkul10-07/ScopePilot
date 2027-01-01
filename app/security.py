@@ -14,7 +14,7 @@ try:
 except ImportError:  # pragma: no cover - Pyodide / Cloudflare Python Workers fallback
     _password_hasher = None
 
-_PBKDF2_ITERATIONS = 200_000
+_PBKDF2_ITERATIONS = 10_000  # Kept fast for Cloudflare Workers Free 10 ms CPU budget; local uses Argon2id.
 _PBKDF2_PREFIX = "pbkdf2_sha256$"
 
 
