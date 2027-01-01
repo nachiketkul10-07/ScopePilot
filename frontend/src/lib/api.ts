@@ -1,9 +1,11 @@
 import type {
+  AlignmentSession,
   AuditEvent,
   BriefData,
   DecisionsWorkspace,
   Finding,
   JobStatus,
+  QuestionPackResponse,
   RequestSummary,
   ScopeChange,
   ScopeVersion,
@@ -198,4 +200,46 @@ export const api = {
 
   listAudit: (requestId?: string) =>
     request<AuditEvent[]>(requestId ? `/audit?request_id=${encodeURIComponent(requestId)}` : '/audit'),
+
+  getQuestionPack: (requestId: string) =>
+    request<QuestionPackResponse>(`/requests/${requestId}/alignment/question-pack`),
+  getAlignment: (requestId: string) =>
+    request<{ session: AlignmentSession | null }>(`/requests/${requestId}/alignment`),
+  createAlignment: (requestId: string, expiresInHours = 72, questionIds?: string[]) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment`, {
+      method: 'POST',
+      body: JSON.stringify({
+        expires_in_hours: expiresInHours,
+        ...(questionIds && questionIds.length > 0 ? { question_ids: questionIds.slice(0, 3) } : {}),
+      }),
+    }),
+  submitFreelancerAlignment: (
+    requestId: string,
+    answers: { question_id: string; choice_key: string; free_text?: string }[],
+  ) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment/freelancer-answers`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+  resolveAlignmentMismatch: (requestId: string, questionId: string, resolutionText: string) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ question_id: questionId, resolution_text: resolutionText }),
+    }),
+
+  clientGetAlignment: (token: string) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}`),
+  clientSubmitAlignment: (
+    token: string,
+    answers: { question_id: string; choice_key: string; free_text?: string }[],
+  ) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+  clientApproveResolution: (token: string, questionId: string, resolutionText: string) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ question_id: questionId, resolution_text: resolutionText }),
+    }),
 };

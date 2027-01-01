@@ -101,7 +101,7 @@ export function LandingPage() {
       const ctx = new AudioCtx();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.65;
+      analyser.smoothingTimeConstant = 0.32;
       analyser.connect(ctx.destination);
       Object.values(audioRef.current).forEach((el) => {
         const src = ctx.createMediaElementSource(el);
@@ -133,8 +133,9 @@ export function LandingPage() {
           sum += v * v;
         }
         const rms = Math.sqrt(sum / data.length);
-        // Scale conversational speech RMS (0..0.3) cleanly into 0..1
-        speakingRef.current.level = Math.min(1, Math.max(0, (rms - 0.015) * 4.5));
+        // Snappy lip-sync gain curve so even soft syllables clearly open/close lips naturally
+        const norm = Math.max(0, (rms - 0.008) * 6.2);
+        speakingRef.current.level = Math.min(1, Math.pow(norm, 0.72));
       } else {
         // Gentle fallback syllable pulse if Web Audio API is blocked
         speakingRef.current.level = 0.4 + Math.sin(performance.now() * 0.022) * 0.35;

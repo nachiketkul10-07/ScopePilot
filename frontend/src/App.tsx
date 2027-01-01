@@ -11,6 +11,8 @@ import { DecisionWorkspacePage } from './pages/DecisionWorkspacePage';
 import { ProjectBriefPage } from './pages/ProjectBriefPage';
 import { ScopeComparisonPage } from './pages/ScopeComparisonPage';
 import { VersionHistoryPage } from './pages/VersionHistoryPage';
+import { AlignmentPage } from './pages/AlignmentPage';
+import { ClientAlignPage } from './pages/ClientAlignPage';
 
 function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -27,6 +29,7 @@ export function App() {
       <Routes>
         <Route path="/login" element={<AuthPage />} />
         <Route path="/register" element={<AuthPage register />} />
+        <Route path="/align/:token" element={<ClientAlignPage />} />
         <Route path="/" element={<LandingPage />} />
         <Route
           path="/app/overview"
@@ -81,6 +84,14 @@ export function App() {
           element={
             <WorkspaceLayout>
               <VersionHistoryPage />
+            </WorkspaceLayout>
+          }
+        />
+        <Route
+          path="/app/align"
+          element={
+            <WorkspaceLayout>
+              <AlignmentPage />
             </WorkspaceLayout>
           }
         />

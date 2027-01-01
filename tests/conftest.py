@@ -25,9 +25,11 @@ from app.main import create_app
 @pytest.fixture()
 def test_settings() -> Settings:
     return Settings(
+        _env_file=None,
         app_env="test",
         secret_key="test-only-secret-key-at-least-thirty-two-characters-long",
         cookie_secure=False,
+        gemini_api_key="",
         login_rate_limit_max_attempts=3,
         login_rate_limit_window_minutes=15,
     )

@@ -20,6 +20,16 @@ import type { AcceptanceCriterion, BriefData } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  getDeliverableEstimate,
+  loadEstimateConfig,
+  saveEstimateConfig,
+  summarizeDeliverables,
+  type DeliverableEstimate,
+  type ProjectEstimateConfig,
+} from '../features/estimates/estimator';
+import { EstimateBar } from '../features/estimates/EstimateBar';
+import { DeliverableEstimateControl } from '../features/estimates/DeliverableEstimateControl';
 
 function computeCriterionStatus(ac: AcceptanceCriterion): 'confirmed' | 'to_be_confirmed' {
   const fields = [ac.given_text, ac.when_text, ac.then_text].map((s) => (s || '').trim().toLowerCase());
@@ -43,6 +53,34 @@ export function ProjectBriefPage() {
   const [approving, setApproving] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
   const [showDeferred, setShowDeferred] = useState(false);
+  const [estimateConfig, setEstimateConfig] = useState<ProjectEstimateConfig>(() =>
+    activeRequest ? loadEstimateConfig(activeRequest.id) : loadEstimateConfig('default'),
+  );
+
+  useEffect(() => {
+    if (!activeRequest) return;
+    setEstimateConfig(loadEstimateConfig(activeRequest.id));
+    const sync = (e: Event) => {
+      const detail = (e as CustomEvent<{ requestId?: string }>).detail;
+      if (!detail || detail.requestId === activeRequest.id) {
+        setEstimateConfig(loadEstimateConfig(activeRequest.id));
+      }
+    };
+    window.addEventListener('scopepilot:estimates-updated', sync);
+    return () => window.removeEventListener('scopepilot:estimates-updated', sync);
+  }, [activeRequest?.id]);
+
+  const updateEstimateConfig = (next: ProjectEstimateConfig) => {
+    setEstimateConfig(next);
+    if (activeRequest) saveEstimateConfig(activeRequest.id, next);
+  };
+
+  const updateDeliverableEstimate = (key: string, next: DeliverableEstimate) => {
+    updateEstimateConfig({
+      ...estimateConfig,
+      deliverables: { ...estimateConfig.deliverables, [key]: next },
+    });
+  };
 
   const loadBrief = useCallback(async () => {
     if (!activeRequest) return;
@@ -51,11 +89,11 @@ export function ProjectBriefPage() {
     try {
       const data = await api.getBrief(activeRequest.id);
       setBrief(data);
-      setObjective(data.objective);
-      setConstraintsText(data.scope_constraints.join('\n'));
-      setAssumptionsText(data.assumptions.join('\n'));
+      setObjective(data.objective ?? '');
+      setConstraintsText((data.scope_constraints ?? []).join('\n'));
+      setAssumptionsText((data.assumptions ?? []).join('\n'));
       setCriteria(
-        data.acceptance_criteria.map((ac) => ({
+        (data.acceptance_criteria ?? []).map((ac) => ({
           ...ac,
           status: computeCriterionStatus(ac),
         })),
@@ -273,10 +311,61 @@ export function ProjectBriefPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main editable brief sheet */}
           <div className="lg:col-span-8 bg-surface border border-line rounded-2xl p-6 shadow-card flex flex-col gap-6">
+            {(brief.contradictions ?? []).length > 0 && (
+              <div className="rounded-xl border border-missing-border bg-missing-bg/70 p-4 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-missing-text">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Conflicts Requiring Resolution ({brief.contradictions!.length})</span>
+                  </div>
+                  <Link
+                    to="/app/evidence"
+                    className="text-[11px] font-semibold text-missing-text underline hover:opacity-80"
+                  >
+                    Review in Evidence
+                  </Link>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {brief.contradictions!.map((cf) => (
+                    <div key={cf.id} className="rounded-lg bg-surface border border-missing-border p-3 text-xs">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Link
+                          to={`/app/evidence?highlight=${encodeURIComponent(cf.code)}`}
+                          className="font-mono text-[10px] font-semibold text-missing-text underline decoration-dotted"
+                        >
+                          {cf.code}
+                        </Link>
+                        <span className="font-semibold text-navy">{cf.statement}</span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted">{cf.note}</p>
+                      {cf.passages.length >= 2 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                          <div className="rounded bg-canvas border border-line px-2 py-1 font-serif italic text-[11px] text-navy">
+                            “{cf.passages[0]}”
+                          </div>
+                          <div className="rounded bg-canvas border border-line px-2 py-1 font-serif italic text-[11px] text-navy">
+                            “{cf.passages[1]}”
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
-              <label htmlFor="brief-objective" className="block text-xs font-semibold uppercase tracking-wider text-teal-dark mb-1.5">
-                Project Objective
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="brief-objective" className="block text-xs font-semibold uppercase tracking-wider text-teal-dark">
+                  Project Objective
+                </label>
+                {(brief.contradictions ?? []).length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-unclear-text bg-unclear-bg border border-unclear-border px-2 py-0.5 rounded-full">
+                    <AlertTriangle className="w-3 h-3" />
+                    Contains conflicting requests — resolve before locking baseline
+                  </span>
+                )}
+              </div>
               <textarea
                 id="brief-objective"
                 value={objective}
@@ -331,17 +420,28 @@ export function ProjectBriefPage() {
               <div>
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-2">Functional Requirements</h2>
                 <ul className="space-y-1.5 text-xs text-ink">
-                  {brief.functional_requirements.map((r) => (
-                    <li key={r.id} className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <Link
-                        to={`/app/evidence?highlight=${encodeURIComponent(r.code)}`}
-                        className="font-mono text-[10px] font-semibold text-teal hover:underline mr-1.5"
-                      >
-                        {r.code}
-                      </Link>
-                      <span>{r.statement}</span>
+                  {brief.functional_requirements.map((r) => {
+                    const isConfirmed = r.status === 'confirmed' && r.review_state === 'confirmed';
+                    return (
+                      <li key={r.id} className="p-2.5 rounded-lg bg-canvas border border-line flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            to={`/app/evidence?highlight=${encodeURIComponent(r.code)}`}
+                            className="font-mono text-[10px] font-semibold text-teal hover:underline"
+                          >
+                            {r.code}
+                          </Link>
+                          <StatusBadge variant={isConfirmed ? 'confirmed' : 'to_be_confirmed'} />
+                        </div>
+                        <span>{r.statement}</span>
+                      </li>
+                    );
+                  })}
+                  {brief.functional_requirements.length === 0 && (
+                    <li className="p-2.5 rounded-lg bg-canvas border border-dashed border-line text-ink-muted">
+                      No functional requirements extracted yet — review source findings first.
                     </li>
-                  ))}
+                  )}
                 </ul>
               </div>
               <div>
@@ -583,13 +683,34 @@ export function ProjectBriefPage() {
               )}
             </div>
 
-            <div className="bg-surface border border-line rounded-2xl p-5 shadow-card">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-3">Deliverables</h2>
+            <div className="bg-surface border border-line rounded-2xl p-5 shadow-card flex flex-col gap-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-navy">Deliverables &amp; Estimate</h2>
+              {(() => {
+                const summary = summarizeDeliverables(brief.deliverables, estimateConfig);
+                return (
+                  <EstimateBar
+                    totalHours={summary.totalHours}
+                    totalDays={summary.totalDays}
+                    totalCost={summary.totalCost}
+                    config={estimateConfig}
+                    onChangeConfig={updateEstimateConfig}
+                    compact
+                  />
+                );
+              })()}
               <div className="flex flex-col gap-2">
                 {brief.deliverables.map((dl) => (
-                  <div key={dl.id} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-line last:border-0">
-                    <span className="font-medium text-navy">{dl.name}</span>
-                    <StatusBadge variant={dl.readiness} />
+                  <div key={dl.id} className="text-xs py-2 border-b border-line last:border-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-navy">{dl.name}</span>
+                      <StatusBadge variant={dl.readiness} />
+                    </div>
+                    <DeliverableEstimateControl
+                      estimate={getDeliverableEstimate(estimateConfig, dl.code || dl.id, dl.name)}
+                      hourlyRate={estimateConfig.hourlyRate}
+                      currency={estimateConfig.currency}
+                      onChange={(next) => updateDeliverableEstimate(dl.code || dl.id, next)}
+                    />
                   </div>
                 ))}
               </div>

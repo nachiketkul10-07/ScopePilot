@@ -10,6 +10,7 @@ import {
   FilePlus2,
   GitBranch,
   GitCompare,
+  Handshake,
   History,
   LayoutDashboard,
   Menu,
@@ -40,6 +41,7 @@ const NAV_GROUPS = [
       { to: '/app/brief', label: 'Project Brief', icon: FileCheck2, step: '05' },
       { to: '/app/compare', label: 'Scope Comparison', icon: GitCompare, step: '06' },
       { to: '/app/versions', label: 'Version History', icon: History, step: '07' },
+      { to: '/app/align', label: 'Alignment', icon: Handshake, step: '08' },
     ],
   },
 ];
@@ -69,6 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentNav = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
   const counts = activeRequest?.counts;
+  const isDemoUser = Boolean(user?.email?.toLowerCase().endsWith('@scopepilot.invalid'));
   const readKey = `scopepilot_read_${user?.id || 'demo'}`;
   const [readIds, setReadIds] = useState<string[]>(() => {
     try {
@@ -230,7 +233,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -6, scale: 0.98 }}
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                      className="absolute left-0 right-0 mt-2 rounded-xl bg-[#2A2226] border border-teal-border/25 shadow-elevated overflow-hidden z-20 max-h-60 overflow-y-auto"
+                      className="sidebar-scroll absolute left-0 right-0 mt-2 rounded-xl bg-[#2A2226] border border-teal-border/25 shadow-elevated overflow-hidden z-20 max-h-60 overflow-y-auto"
                     >
                       {requests.map((r) => {
                         const selected = r.id === activeRequest?.id;
@@ -265,7 +268,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Grouped Navigation — Oxblood Glass Active Pill + Subtle Vertical Progress Line & Checkmarks */}
-        <nav className="flex-1 px-3 py-4 flex flex-col gap-5 overflow-y-auto relative z-10" aria-label="Workspace navigation">
+        <nav className="sidebar-scroll flex-1 px-3 py-4 flex flex-col gap-5 overflow-y-auto relative z-10" aria-label="Workspace navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="flex flex-col gap-1">
               {!isNarrow && (
@@ -370,7 +373,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Bottom Demo Guide Toggle + User Card */}
         <div className="p-3 border-t border-teal-border/15 flex flex-col gap-2.5 shrink-0 relative z-10">
-          {!demoPanelOpen && !isNarrow && (
+          {isDemoUser && !demoPanelOpen && !isNarrow && (
             <button
               type="button"
               onClick={() => setDemoPanelOpen(true)}
@@ -587,8 +590,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ))}
       </div>
 
-      {/* Judge Demo Guide */}
-      <GuidedDemoPanel />
+      {/* Judge Demo Guide (demo sessions only) */}
+      {isDemoUser && <GuidedDemoPanel />}
     </div>
   );
 }

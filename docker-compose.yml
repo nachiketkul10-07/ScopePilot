@@ -18,17 +18,16 @@ services:
 
   api:
     build:
-      context: ./backend
+      context: .
       dockerfile: Dockerfile
     container_name: scopepilot-api
     environment:
       DATABASE_URL: postgresql+psycopg://scopepilot:scopepilot@db:5432/scopepilot
-      JWT_SECRET: ${JWT_SECRET:-dev-scopepilot-secret-change-me}
-      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
-      LLM_PROVIDER: ${LLM_PROVIDER:-none}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      SECRET_KEY: ${SECRET_KEY:-dev-only-replace-before-production-32chars}
+      ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_CRITIC_MODEL: ${GEMINI_CRITIC_MODEL:-gemini-3.5-flash-lite}
     ports:
       - "8000:8000"
     depends_on:

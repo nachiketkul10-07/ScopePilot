@@ -274,6 +274,7 @@ function HumanFigure({
   const browLRef = useRef<THREE.Mesh>(null);
   const browRRef = useRef<THREE.Mesh>(null);
   const mouthRef = useRef<THREE.Mesh>(null);
+  const openMouthRef = useRef<THREE.Group>(null);
   const eyeLRef = useRef<THREE.Group>(null);
   const eyeRRef = useRef<THREE.Group>(null);
   const cheekLRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -308,6 +309,10 @@ function HumanFigure({
       rootRef.current.position.y = THREE.MathUtils.damp(rootRef.current.position.y, targetY, 8, dt);
     }
 
+    // Real-time speaker detection (shared by head-nod cadence + talking lips)
+    const isSpeaking = Boolean(speakerId && speakingRef?.current?.speaker === speakerId);
+    const speakLevel = isSpeaking ? Math.min(1, speakingRef!.current.level) : 0;
+
     // Head tilts & reactions
     if (headRef.current) {
       let hRotY = lookYaw + Math.sin(t * 1.0 + phase) * 0.05;
@@ -330,6 +335,12 @@ function HumanFigure({
         hRotZ = Math.sin(t * 2.6 + phase) * 0.07;
       }
 
+      if (isSpeaking) {
+        // Subtle natural speaking cadence tilt & nod synced to real voiceover volume!
+        hRotX -= 0.04 + speakLevel * 0.07;
+        hRotZ += Math.sin(t * 9.5 + phase) * 0.03 * speakLevel;
+      }
+
       headRef.current.rotation.y = THREE.MathUtils.damp(headRef.current.rotation.y, hRotY, 5, dt);
       headRef.current.rotation.x = THREE.MathUtils.damp(headRef.current.rotation.x, hRotX, 5, dt);
       headRef.current.rotation.z = THREE.MathUtils.damp(headRef.current.rotation.z, hRotZ, 5, dt);
@@ -347,24 +358,37 @@ function HumanFigure({
       browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 7, dt);
     }
 
-    // Dynamic mouth shape & position + live audio lip-sync!
-    // torusGeometry(arc=Math.PI) draws upper arc (frown ⌢) at z=0 and smile (◡) at z=Math.PI!
-    const isSpeaking = Boolean(speakerId && speakingRef?.current?.speaker === speakerId);
-    const speakLevel = isSpeaking ? Math.min(1, speakingRef!.current.level) : 0;
+    // Realistic talking lips: closed expression arc smoothly blends into an open oval mouth + tongue cavity!
+    const isOpen = isSpeaking && speakLevel > 0.08;
+
     if (mouthRef.current) {
       const targetRot = mood === 'confused' ? 0 : Math.PI;
-      const baseY = mood === 'confused' ? -0.095 : mood === 'surprised' ? -0.078 : mood === 'celebrating' ? -0.064 : -0.068;
-      const baseSX = mood === 'surprised' ? 0.62 : mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
-      const baseSY = mood === 'surprised' ? 0.92 : mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
-      // Add smooth syllable openness driven by real voiceover amplitude
-      const targetY = isSpeaking ? baseY - speakLevel * 0.01 : baseY;
-      const targetSX = isSpeaking ? baseSX * (0.9 + speakLevel * 0.28) : baseSX;
-      const targetSY = isSpeaking ? Math.max(0.7, baseSY + speakLevel * 1.45) : baseSY;
-      const dampRate = isSpeaking ? 18 : 7;
-      mouthRef.current.rotation.z = THREE.MathUtils.damp(mouthRef.current.rotation.z, targetRot, 7, dt);
-      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, dampRate, dt);
-      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, dampRate, dt);
-      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, dampRate, dt);
+      const baseY = mood === 'confused' ? -0.095 : mood === 'surprised' ? -0.078 : mood === 'celebrating' ? -0.064 : -0.072;
+      mouthRef.current.rotation.z = THREE.MathUtils.damp(mouthRef.current.rotation.z, targetRot, 10, dt);
+      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, baseY, 10, dt);
+      // Hide closed wire arc smoothly while the real open talking mouth takes over
+      const targetClosedScale = isOpen ? 0.01 : mood === 'surprised' ? 0.65 : 1.05;
+      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetClosedScale, 20, dt);
+      mouthRef.current.scale.y = THREE.MathUtils.damp(
+        mouthRef.current.scale.y,
+        isOpen ? 0.01 : mood === 'surprised' ? 0.9 : 0.85,
+        20,
+        dt,
+      );
+      mouthRef.current.visible = mouthRef.current.scale.x > 0.06;
+    }
+
+    if (openMouthRef.current) {
+      // Natural vowel/consonant shaping: varies width vs height dynamically as syllable energy rises/falls
+      const syllableWave = Math.sin(t * 21 + phase * 2) * 0.14;
+      const openAmt = isOpen ? Math.min(1, speakLevel * 1.15) : 0;
+      const targetSX = openAmt > 0 ? 0.68 + openAmt * 0.56 + syllableWave : 0.01;
+      const targetSY = openAmt > 0 ? 0.34 + openAmt * 1.18 - syllableWave * 0.5 : 0.01;
+      const targetMY = mood === 'confused' ? -0.095 : -0.08;
+      openMouthRef.current.position.y = THREE.MathUtils.damp(openMouthRef.current.position.y, targetMY, 14, dt);
+      openMouthRef.current.scale.x = THREE.MathUtils.damp(openMouthRef.current.scale.x, Math.max(0.01, targetSX), 24, dt);
+      openMouthRef.current.scale.y = THREE.MathUtils.damp(openMouthRef.current.scale.y, Math.max(0.01, targetSY), 26, dt);
+      openMouthRef.current.visible = openMouthRef.current.scale.y > 0.05;
     }
 
     // Soft rosy blush on Maya (female); very subtle natural warmth on Rohan/Kabir/Sam (male)
@@ -743,11 +767,33 @@ function HumanFigure({
           </group>
         )}
 
-        {/* Dynamic Mouth (full real-time lip-sync + expression flip!) */}
+        {/* Dynamic Mouth: closed expression arc + real open talking mouth cavity with tongue */}
         <mesh ref={mouthRef} position={[0, -0.072, 0.352]} rotation={[0, 0, Math.PI]}>
           <torusGeometry args={[0.044, 0.011, 8, 14, Math.PI]} />
           <meshStandardMaterial color="#873F4C" />
         </mesh>
+        <group ref={openMouthRef} position={[0, -0.08, 0.355]} visible={false}>
+          {/* Dark lip outline rim */}
+          <mesh scale={[1.18, 0.95, 0.32]}>
+            <sphereGeometry args={[0.042, 14, 12]} />
+            <meshBasicMaterial color="#4A1E28" />
+          </mesh>
+          {/* Warm inner mouth cavity */}
+          <mesh position={[0, 0, 0.004]} scale={[1.0, 0.78, 0.3]}>
+            <sphereGeometry args={[0.04, 14, 12]} />
+            <meshBasicMaterial color="#732B3A" />
+          </mesh>
+          {/* Subtle upper teeth glint */}
+          <mesh position={[0, 0.016, 0.01]} scale={[0.92, 0.24, 0.2]}>
+            <boxGeometry args={[0.048, 0.036, 0.02]} />
+            <meshBasicMaterial color="#FCFAF7" />
+          </mesh>
+          {/* Soft tongue inside bottom of open mouth */}
+          <mesh position={[0, -0.018, 0.009]} scale={[0.82, 0.45, 0.24]}>
+            <sphereGeometry args={[0.03, 10, 8]} />
+            <meshBasicMaterial color="#D4747E" />
+          </mesh>
+        </group>
       </group>
 
       {/* Staggered short thought/speech bubble above head */}
@@ -1133,7 +1179,7 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
           <HumanFigure speakerId="maya" speakingRef={speakingRef} style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
         </group>
         <group ref={rohanGroupRef} position={[-0.3, 0, -0.4]} rotation={[0, 0.04, 0]}>
-          <HumanFigure speakerId="rohan" speakingRef={speakingRef} style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
+          <HumanFigure speakerId="rohan" speakingRef={speakingRef} style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 2.78, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
         </group>
         <group ref={kabirGroupRef} position={[1.25, 0, -0.2]} rotation={[0, -0.28, 0]}>
           <HumanFigure speakerId="kabir" speakingRef={speakingRef} style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />

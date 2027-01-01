@@ -9,6 +9,7 @@ import {
   GitCompare,
   Layers,
   Loader2,
+  MessageSquareText,
   Quote,
   ShieldCheck,
   Sparkles,
@@ -19,6 +20,16 @@ import type { ScopeChange, ScopeVersion } from '../types/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  formatSignedDelta,
+  getChangeEstimate,
+  loadEstimateConfig,
+  saveEstimateConfig,
+  type ChangeEstimate,
+  type ProjectEstimateConfig,
+} from '../features/estimates/estimator';
+import { ChangeImpactEstimator } from '../features/estimates/ChangeImpactEstimator';
+import { ClientReplyModal } from '../features/replyComposer/ClientReplyModal';
 
 const SAMPLE_FOLLOWUP = 'Please also add home delivery and cash on delivery payment.';
 
@@ -49,6 +60,32 @@ export function ScopeComparisonPage() {
   const [rationaleMap, setRationaleMap] = useState<Record<string, string>>({});
   const [timelineMap, setTimelineMap] = useState<Record<string, string>>({});
   const [budgetMap, setBudgetMap] = useState<Record<string, string>>({});
+  const [replyChanges, setReplyChanges] = useState<ScopeChange[] | null>(null);
+  const [estimateConfig, setEstimateConfig] = useState<ProjectEstimateConfig>(() =>
+    activeRequest ? loadEstimateConfig(activeRequest.id) : loadEstimateConfig('default'),
+  );
+
+  useEffect(() => {
+    if (!activeRequest) return;
+    setEstimateConfig(loadEstimateConfig(activeRequest.id));
+    const sync = (e: Event) => {
+      const detail = (e as CustomEvent<{ requestId?: string }>).detail;
+      if (!detail || detail.requestId === activeRequest.id) {
+        setEstimateConfig(loadEstimateConfig(activeRequest.id));
+      }
+    };
+    window.addEventListener('scopepilot:estimates-updated', sync);
+    return () => window.removeEventListener('scopepilot:estimates-updated', sync);
+  }, [activeRequest?.id]);
+
+  const updateChangeEstimate = (changeId: string, next: ChangeEstimate) => {
+    const updated: ProjectEstimateConfig = {
+      ...estimateConfig,
+      changes: { ...estimateConfig.changes, [changeId]: next },
+    };
+    setEstimateConfig(updated);
+    if (activeRequest) saveEstimateConfig(activeRequest.id, updated);
+  };
 
   const loadData = useCallback(async () => {
     if (!activeRequest) return;
@@ -145,13 +182,25 @@ export function ScopeComparisonPage() {
             Compare follow-up client requests against the approved baseline. Inspect affected deliverables, dependencies, and record manual impact notes — baselines never change silently.
           </p>
         </div>
-        <Link
-          to="/app/versions"
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-line bg-surface text-navy text-xs font-semibold hover:bg-canvas shrink-0"
-        >
-          <span>Version History</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {latestBaseline && changes.some((c) => c.kind !== 'unchanged') && (
+            <button
+              type="button"
+              onClick={() => setReplyChanges(changes.filter((c) => c.kind !== 'unchanged'))}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-teal-border bg-teal-tint text-teal-dark hover:bg-surface text-xs font-semibold transition-colors"
+            >
+              <MessageSquareText className="w-3.5 h-3.5" />
+              <span>Draft Client Reply</span>
+            </button>
+          )}
+          <Link
+            to="/app/versions"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-line bg-surface text-navy text-xs font-semibold hover:bg-canvas shrink-0"
+          >
+            <span>Version History</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {loading ? (
@@ -216,22 +265,34 @@ export function ScopeComparisonPage() {
           </form>
 
           {/* Apply accepted changes banner */}
-          {unappliedAccepted.length > 0 && (
-            <div className="bg-teal-tint border border-teal rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-navy">
-                <strong>{unappliedAccepted.length} accepted change(s)</strong> ready to apply as a new immutable version (<strong>v{latestBaseline.number + 1}</strong>).
+          {unappliedAccepted.length > 0 && (() => {
+            const totalDeltaHours = unappliedAccepted.reduce((sum, ch) => {
+              const est = getChangeEstimate(estimateConfig, ch.id, ch.title, ch.description, ch.kind);
+              return sum + est.hours;
+            }, 0);
+            const delta = formatSignedDelta(totalDeltaHours, estimateConfig);
+            return (
+              <div className="bg-teal-tint border border-teal rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-navy">
+                  <strong>{unappliedAccepted.length} accepted change(s)</strong> ready to apply as a new immutable version (<strong>v{latestBaseline.number + 1}</strong>).
+                  {totalDeltaHours !== 0 && (
+                    <span className="ml-2 font-mono font-bold text-teal-dark">
+                      ({delta.hoursText} · {delta.daysText} · {delta.costText})
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={handleApply}
+                  className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold shrink-0"
+                >
+                  {applying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Apply &amp; Create v{latestBaseline.number + 1}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={applying}
-                onClick={handleApply}
-                className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold shrink-0"
-              >
-                {applying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Apply &amp; Create v{latestBaseline.number + 1}</span>
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Diff Cards */}
           <div className="flex flex-col gap-4">
@@ -261,7 +322,19 @@ export function ScopeComparisonPage() {
                           <StatusBadge variant="approved" labelOverride={`Applied in v${ch.applied_in_version}`} />
                         )}
                       </div>
-                      <StatusBadge variant={ch.verdict} />
+                      <div className="flex items-center gap-2">
+                        {ch.kind !== 'unchanged' && (
+                          <button
+                            type="button"
+                            onClick={() => setReplyChanges([ch])}
+                            className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-teal-border bg-teal-tint text-teal-dark text-[10px] font-semibold hover:bg-surface transition-colors"
+                          >
+                            <MessageSquareText className="w-3 h-3" />
+                            <span>Draft Reply</span>
+                          </button>
+                        )}
+                        <StatusBadge variant={ch.verdict} />
+                      </div>
                     </div>
 
                     <h3 className="text-base font-bold text-navy">{ch.title}</h3>
@@ -378,6 +451,15 @@ export function ScopeComparisonPage() {
                       </div>
                     )}
 
+                    {/* Live Cost & Schedule Delta Estimator */}
+                    <ChangeImpactEstimator
+                      kind={ch.kind}
+                      estimate={getChangeEstimate(estimateConfig, ch.id, ch.title, ch.description, ch.kind)}
+                      config={estimateConfig}
+                      disabled={Boolean(ch.applied_in_version)}
+                      onChange={(next) => updateChangeEstimate(ch.id, next)}
+                    />
+
                     {/* Manual Freelancer Impact Notes (Timeline / Budget) */}
                     {ch.kind !== 'unchanged' && (
                       <div className="mt-3 pt-3 border-t border-line flex flex-col gap-2.5">
@@ -467,6 +549,43 @@ export function ScopeComparisonPage() {
           </div>
         </>
       )}
+
+      {latestBaseline && replyChanges && (() => {
+        const totalDeltaHours = replyChanges.reduce((sum, ch) => {
+          const est = getChangeEstimate(estimateConfig, ch.id, ch.title, ch.description, ch.kind);
+          return sum + est.hours;
+        }, 0);
+        const delta = formatSignedDelta(totalDeltaHours, estimateConfig);
+        const enriched = replyChanges.map((ch) => {
+          const est = getChangeEstimate(estimateConfig, ch.id, ch.title, ch.description, ch.kind);
+          const d = formatSignedDelta(est.hours, estimateConfig);
+          return {
+            ...ch,
+            evidence: {
+              ...ch.evidence,
+              timeline_note: ch.evidence?.timeline_note || (est.hours !== 0 ? d.daysText : undefined),
+              budget_note: ch.evidence?.budget_note || (est.hours !== 0 ? `${d.hoursText} (${d.costText})` : undefined),
+            },
+          };
+        });
+        return (
+          <ClientReplyModal
+            open={true}
+            onClose={() => setReplyChanges(null)}
+            context={{
+              kind: 'changes',
+              projectTitle: activeRequest.title,
+              clientName: activeRequest.client_name,
+              baselineNumber: latestBaseline.number,
+              changes: enriched,
+              deltaSummary:
+                totalDeltaHours !== 0
+                  ? `${delta.hoursText} · ${delta.daysText} · ${delta.costText}`
+                  : undefined,
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

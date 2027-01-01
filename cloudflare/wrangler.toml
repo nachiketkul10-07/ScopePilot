@@ -1,0 +1,29 @@
+# ScopePilot — Cloudflare Python Worker Configuration (NON-DESTRUCTIVE ADAPTER)
+# Keeps 100% of app/ business logic in Python without rewriting into TypeScript.
+# Stack: Cloudflare Pages (frontend/) + Cloudflare Python Worker (app/) + D1 (SQLite). No R2 required.
+#
+# NOTE: Replace database_id after running:
+#   npx wrangler d1 create scopepilot-db
+
+name = "scopepilot-api"
+main = "worker.py"
+compatibility_date = "2026-09-21"
+compatibility_flags = ["python_workers"]
+
+# Cloudflare D1 binding (replaces local SQLite / Postgres inside Workers)
+[[d1_databases]]
+binding = "DB"
+database_name = "scopepilot-db"
+database_id = "2583ee72-a02c-4ab7-a038-bea71ae916b4"
+migrations_dir = "d1"
+
+# Non-secret environment variables (store GEMINI_API_KEY & SECRET_KEY via `wrangler secret put`)
+[vars]
+ENVIRONMENT = "production"
+ALLOWED_ORIGINS = "https://scopepilot-8ev.pages.dev,https://scopepilot.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_CRITIC_MODEL = "gemini-3.5-flash-lite"
+DATABASE_URL = "cloudflare_d1://binding/DB"
+
+[observability]
+enabled = true

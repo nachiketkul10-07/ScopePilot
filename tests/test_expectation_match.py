@@ -1,0 +1,194 @@
+"""Tests for Expectation Match thin slice (sealed answers, deterministic diff, dual approval)."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.services.expectation_match import (
+    compare_question_answers,
+    is_expired,
+)
+
+
+def test_deterministic_comparison_rules() -> None:
+    # Pending when either side is missing.
+    assert (
+        compare_question_answers(freelancer_ans=None, client_ans=None, resolution=None)[0]
+        == "pending"
+    )
+    assert (
+        compare_question_answers(
+            freelancer_ans={"choice_key": "on_submit"},
+            client_ans=None,
+            resolution=None,
+        )[0]
+        == "pending"
+    )
+
+    # Identical structured choice -> match (with disclaimer).
+    state, msg = compare_question_answers(
+        freelancer_ans={"choice_key": "on_submit"},
+        client_ans={"choice_key": "on_submit"},
+        resolution=None,
+    )
+    assert state == "match"
+    assert "not proof" in msg.lower()
+
+    # Different choices -> conflict.
+    assert (
+        compare_question_answers(
+            freelancer_ans={"choice_key": "on_submit"},
+            client_ans={"choice_key": "after_approval"},
+            resolution=None,
+        )[0]
+        == "conflict"
+    )
+
+    # Something else / free text -> needs_review (never semantically auto-matched).
+    assert (
+        compare_question_answers(
+            freelancer_ans={"choice_key": "something_else", "free_text": "Pay half now"},
+            client_ans={"choice_key": "something_else", "free_text": "50% deposit"},
+            resolution=None,
+        )[0]
+        == "needs_review"
+    )
+
+    # Dual approval requires exact matching text.
+    assert (
+        compare_question_answers(
+            freelancer_ans={"choice_key": "on_submit"},
+            client_ans={"choice_key": "after_approval"},
+            resolution={"freelancer_text": "Pay 50% upfront", "client_text": "Pay upfront"},
+        )[0]
+        == "conflict"
+    )
+    assert (
+        compare_question_answers(
+            freelancer_ans={"choice_key": "on_submit"},
+            client_ans={"choice_key": "after_approval"},
+            resolution={"freelancer_text": "Pay 50% upfront", "client_text": "Pay 50% upfront"},
+        )[0]
+        == "agreed_by_both"
+    )
+
+
+def test_is_expired_handles_invalid_timestamp() -> None:
+    assert is_expired("not-a-timestamp") is True
+
+
+def test_full_expectation_match_sealed_and_dual_approval_flow(client: TestClient) -> None:
+    req_id = client.get("/api/v1/requests").json()[0]["id"]
+
+    # 1. Create expiring session with 2 custom questions (capped at 3).
+    created = client.post(
+        f"/api/v1/requests/{req_id}/alignment",
+        json={
+            "expires_in_hours": 48,
+            "questions": [
+                {
+                    "code": "Q-01",
+                    "question": "When should customers pay?",
+                    "options": [
+                        {"key": "on_submit", "label": "On submit"},
+                        {"key": "after_approval", "label": "After approval"},
+                    ],
+                },
+                {
+                    "code": "Q-02",
+                    "question": "How will orders be fulfilled?",
+                    "options": [
+                        {"key": "pickup", "label": "Pickup only"},
+                        {"key": "delivery", "label": "Pickup and delivery"},
+                    ],
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201
+    session = created.json()["session"]
+    assert session["status"] == "sealed"
+    assert "not identity-verified consent" in session["provenance_notice"].lower()
+    token = session["share_path"].split("/")[-1]
+    q1_id = session["questions"][0]["id"]
+    q2_id = session["questions"][1]["id"]
+
+    # 2. Freelancer submits sealed answers. Client MUST NOT see them yet.
+    f_sub = client.post(
+        f"/api/v1/requests/{req_id}/alignment/freelancer-answers",
+        json={
+            "answers": [
+                {"question_id": q1_id, "choice_key": "on_submit"},
+                {"question_id": q2_id, "choice_key": "pickup"},
+            ]
+        },
+    )
+    assert f_sub.status_code == 200
+    assert f_sub.json()["session"]["freelancer_submitted"] is True
+
+    anon_client = TestClient(client.app)
+    c_view = anon_client.get(f"/api/v1/align/{token}")
+    assert c_view.status_code == 200
+    c_data = c_view.json()["session"]
+    assert c_data["both_submitted"] is False
+    for q in c_data["questions"]:
+        assert q["freelancer_answer"] is None
+        assert q["state"] == "pending"
+
+    # 3. Client submits answers: Q-01 conflicts, Q-02 matches.
+    c_sub = anon_client.post(
+        f"/api/v1/align/{token}/answers",
+        json={
+            "answers": [
+                {"question_id": q1_id, "choice_key": "after_approval"},
+                {"question_id": q2_id, "choice_key": "pickup"},
+            ]
+        },
+    )
+    assert c_sub.status_code == 200
+    revealed = c_sub.json()["session"]
+    assert revealed["both_submitted"] is True
+    assert revealed["counts"]["conflict"] == 1
+    assert revealed["counts"]["match"] == 1
+
+    # 4. Freelancer proposes resolution wording; not agreed until client approves exact text.
+    exact_text = "Take a 50% deposit after bakery approval."
+    res_f = client.post(
+        f"/api/v1/requests/{req_id}/alignment/resolve",
+        json={"question_id": q1_id, "resolution_text": exact_text},
+    )
+    assert res_f.status_code == 200
+    q1_after_f = next(q for q in res_f.json()["session"]["questions"] if q["id"] == q1_id)
+    assert q1_after_f["state"] == "conflict"
+
+    # Different wording from client must NOT agree.
+    res_c_wrong = anon_client.post(
+        f"/api/v1/align/{token}/approve",
+        json={"question_id": q1_id, "resolution_text": "Deposit after approval"},
+    )
+    assert res_c_wrong.status_code == 200
+    q1_wrong = next(q for q in res_c_wrong.json()["session"]["questions"] if q["id"] == q1_id)
+    assert q1_wrong["state"] == "conflict"
+
+    # Exact wording from client -> agreed_by_both!
+    res_c_ok = anon_client.post(
+        f"/api/v1/align/{token}/approve",
+        json={"question_id": q1_id, "resolution_text": exact_text},
+    )
+    assert res_c_ok.status_code == 200
+    q1_ok = next(q for q in res_c_ok.json()["session"]["questions"] if q["id"] == q1_id)
+    assert q1_ok["state"] == "agreed_by_both"
+
+
+def test_question_pack_groups_and_waves(client: TestClient) -> None:
+    req_id = client.get("/api/v1/requests").json()[0]["id"]
+    pack_resp = client.get(f"/api/v1/requests/{req_id}/alignment/question-pack")
+    assert pack_resp.status_code == 200
+    data = pack_resp.json()
+    assert data["wave_size"] == 3
+    assert data["counts"]["total"] == len(data["questions"])
+    assert data["counts"]["total"] >= 1
+    for idx, row in enumerate(data["questions"]):
+        assert row["group"] in {"must_answer", "conflict", "can_confirm_later"}
+        assert row["wave"] == (idx // 3) + 1
+

@@ -47,6 +47,13 @@ export interface EvidenceSpan {
   is_valid: boolean;
 }
 
+export interface TechnicalSpecificityItem {
+  term: string;
+  state: 'mentioned' | 'underspecified' | 'technically_validated' | 'not_verified';
+  missing_details: string[];
+  note: string;
+}
+
 export interface Finding {
   id: string;
   request_id: string;
@@ -59,6 +66,12 @@ export interface Finding {
   review_state: 'suggested' | 'confirmed' | 'edited' | 'dismissed' | 'rejected';
   contradiction: boolean;
   contradiction_note: string | null;
+  severity?: 'high' | 'medium' | 'low';
+  confidence?: 'high' | 'medium' | 'low';
+  severity_reason?: string;
+  confidence_reason?: string;
+  low_priority_candidate?: boolean;
+  technical_specificity?: TechnicalSpecificityItem[];
   fingerprint: string;
   row_version: number;
   created_at: string;
@@ -120,6 +133,15 @@ export interface Dependency {
   effect_by_option: Record<string, { readiness?: string; note?: string }>;
 }
 
+export interface WDESummary {
+  abstained: boolean;
+  abstain_reason: string | null;
+  total_combinations: number;
+  cap: number;
+  safe_core: string[];
+  conditional_artifacts: string[];
+}
+
 export interface DecisionsWorkspace {
   clarification_coverage?: { total: number; covered: number };
   request_id: string;
@@ -128,6 +150,7 @@ export interface DecisionsWorkspace {
   pack_supported: boolean;
   valid_workflow_count: number;
   workflow_cap: number;
+  wde_summary?: WDESummary;
   website_research?: { category: string; status: string; sources: string[] } | null;
   decisions: Decision[];
   deliverables: Deliverable[];
@@ -169,6 +192,14 @@ export interface UnresolvedQuestion {
   status: string;
 }
 
+export interface BriefContradiction {
+  id: string;
+  code: string;
+  statement: string;
+  note: string;
+  passages: string[];
+}
+
 export interface BriefData {
   request_id: string;
   project_title: string;
@@ -178,6 +209,7 @@ export interface BriefData {
   functional_requirements: BriefFindingItem[];
   non_functional_requirements: { label: string; value: string }[];
   constraints: BriefFindingItem[];
+  contradictions?: BriefContradiction[];
   scope_constraints: string[];
   assumptions: string[];
   unresolved_questions: UnresolvedQuestion[];
@@ -294,4 +326,100 @@ export interface JobStatus {
   step: string;
   error: string | null;
   created_at: string;
+}
+
+export interface AlignmentOption {
+  key: string;
+  label: string;
+}
+
+export interface AlignmentAnswer {
+  choice_key: string;
+  free_text?: string;
+  submitted_at?: string;
+}
+
+export interface AlignmentResolution {
+  freelancer_text?: string | null;
+  freelancer_approved_at?: string | null;
+  client_text?: string | null;
+  client_approved_at?: string | null;
+}
+
+export interface AlignmentQuestion {
+  id: string;
+  code: string;
+  question: string;
+  version: number;
+  options: AlignmentOption[];
+  state: 'pending' | 'match' | 'conflict' | 'needs_review' | 'agreed_by_both';
+  explanation: string;
+  freelancer_answer: AlignmentAnswer | null;
+  client_answer: AlignmentAnswer | null;
+  resolution: AlignmentResolution | null;
+}
+
+export interface QuestionPackSection {
+  key: 'frontend' | 'payments' | 'services' | 'auth' | 'operations' | 'general';
+  label: string;
+  count: number;
+}
+
+export interface QuestionPackGate {
+  key: 'payments' | 'accounts' | 'integrations' | 'delivery' | 'mobile';
+  label: string;
+  description: string;
+  count: number;
+}
+
+export interface QuestionPackItem {
+  id: string;
+  code: string;
+  group: 'must_answer' | 'conflict' | 'can_confirm_later';
+  category?: QuestionPackSection['key'];
+  category_label?: string;
+  gate_key?: QuestionPackGate['key'] | null;
+  question: string;
+  why_it_matters: string;
+  options: AlignmentOption[];
+  version: number;
+  wave: number;
+}
+
+export interface QuestionPackResponse {
+  questions: QuestionPackItem[];
+  sections?: QuestionPackSection[];
+  gates?: QuestionPackGate[];
+  counts: {
+    total: number;
+    must_answer: number;
+    conflict: number;
+    can_confirm_later: number;
+    waves: number;
+  };
+  wave_size: number;
+}
+
+export interface AlignmentSession {
+  session_id: string;
+  project_title: string;
+  client_name: string;
+  status: 'sealed' | 'revealed' | 'expired';
+  expired: boolean;
+  expires_at: string | null;
+  created_at: string | null;
+  freelancer_submitted: boolean;
+  client_submitted: boolean;
+  both_submitted: boolean;
+  provenance_notice: string;
+  match_disclaimer: string;
+  share_path?: string | null;
+  counts: {
+    pending: number;
+    match: number;
+    conflict: number;
+    needs_review: number;
+    agreed_by_both: number;
+  };
+  questions: AlignmentQuestion[];
 }

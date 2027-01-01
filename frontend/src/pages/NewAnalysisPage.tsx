@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { FileVoiceToolbar } from '../features/ingestion/FileVoiceToolbar';
 
 const CAKE_DEMO_MSG =
   'I need a website where customers can order cakes and pay online. Keep it simple, and I want it before the festival season.';
@@ -148,6 +149,23 @@ export function NewAnalysisPage() {
               <Sparkles className="w-3.5 h-3.5" />
               <span>Use cake-order sample</span>
             </button>
+          </div>
+          <div className="mb-2.5">
+            <FileVoiceToolbar
+              onImport={(parsed) => {
+                setText(parsed.cleanedText);
+                if (!title.trim() && parsed.suggestedTitle) setTitle(parsed.suggestedTitle);
+                if (!clientName.trim() && parsed.suggestedClient) setClientName(parsed.suggestedClient);
+                setError(null);
+                pushToast('success', parsed.summary);
+              }}
+              onTranscriptFinal={(chunk) => {
+                setText((prev) => {
+                  const next = prev.trim() ? `${prev.trim()} ${chunk}` : chunk;
+                  return next.slice(0, 20000);
+                });
+              }}
+            />
           </div>
           <textarea
             id="req-text"
