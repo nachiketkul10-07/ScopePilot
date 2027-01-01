@@ -142,9 +142,10 @@ export function EvidenceReviewPage() {
       setFindings((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       if (action === 'edit') setEditingId(null);
       if (activeRequest) {
-        api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
+        void api.listAudit(activeRequest.id).then(setAuditEvents).catch(() => {});
       }
-      await refreshWorkspace(activeRequest?.id);
+      // Refresh sidebar counts in the background without blocking the Confirm button spinner.
+      void refreshWorkspace(activeRequest?.id).catch(() => {});
       pushToast('success', `${updated.code} marked ${updated.review_state}.`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {

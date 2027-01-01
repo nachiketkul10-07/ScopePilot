@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -90,19 +90,26 @@ export function DecisionWorkspacePage() {
     });
   };
 
+  const activeRequestId = activeRequest?.id ?? null;
+  const loadSeqRef = useRef(0);
+
   const loadWorkspace = useCallback(async () => {
-    if (!activeRequest) return;
+    if (!activeRequestId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getDecisions(activeRequest.id);
+      const data = await api.getDecisions(activeRequestId);
+      // Ignore stale responses if the user switched requests mid-flight.
+      if (seq !== loadSeqRef.current) return;
       setWs(data);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not load the project questions.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [activeRequest]);
+  }, [activeRequestId]);
 
   useEffect(() => {
     loadWorkspace();
@@ -130,7 +137,8 @@ export function DecisionWorkspacePage() {
       if (action === 'answer' || action === 'reopen') {
         setAiDrafts((previous) => ({ ...previous, [dec.id]: false }));
       }
-      await refreshWorkspace(activeRequest?.id);
+      // Refresh sidebar counts in the background so UI responds immediately from PATCH payload.
+      void refreshWorkspace(activeRequestId ?? undefined).catch(() => {});
       pushToast(
         'success',
         action === 'answer'
