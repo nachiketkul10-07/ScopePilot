@@ -1,6 +1,42 @@
 """Identify broad business types without putting private client details in web searches."""
 
 import re
+import threading
+import time
+
+_CACHE_LOCK = threading.Lock()
+_RESEARCH_CACHE: dict[tuple[str, str], tuple[float, str, list[str]]] = {}
+
+
+def get_cached_research(category: str, model: str, ttl_seconds: int) -> dict | None:
+    """Return cached live website pattern research for a broad category if still fresh."""
+    if ttl_seconds <= 0:
+        return None
+    key = (model, category.strip().lower())
+    with _CACHE_LOCK:
+        entry = _RESEARCH_CACHE.get(key)
+        if entry is None:
+            return None
+        cached_at, summary, sources = entry
+        if time.monotonic() - cached_at > ttl_seconds:
+            _RESEARCH_CACHE.pop(key, None)
+            return None
+        return {"status": "researched", "summary": summary, "sources": list(sources)}
+
+
+def set_cached_research(category: str, model: str, summary: str, sources: list[str]) -> None:
+    """Cache non-empty grounded website pattern research keyed by (model, category)."""
+    if not summary or not sources:
+        return
+    key = (model, category.strip().lower())
+    with _CACHE_LOCK:
+        _RESEARCH_CACHE[key] = (time.monotonic(), summary, list(sources))
+
+
+def clear_research_cache() -> None:
+    """Clear the in-memory website research cache (primarily for tests)."""
+    with _CACHE_LOCK:
+        _RESEARCH_CACHE.clear()
 
 
 def website_category(text: str, profile: str | None) -> str:

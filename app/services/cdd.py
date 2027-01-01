@@ -317,6 +317,7 @@ def execute_run_cdd_job(
     job: Job,
     runner: StructuredLLMRunner,
     critic_model: str | None = None,
+    prefetched_research: dict | None = None,
 ) -> tuple[int, int]:
     """Run full CDD: input -> propose -> validate -> critic -> re-validate -> rules -> rank."""
     if job.request_id is None:
@@ -346,7 +347,11 @@ def execute_run_cdd_job(
     propose_prompt = load_prompt("cdd_propose", "v1")
     profile = profiles_service.get_profile(profile_key)
     category = website_category(req.raw_text, profile_key)
-    research = runner.research_website_patterns(db, job=job, category=category)
+    research = (
+        prefetched_research
+        if prefetched_research is not None
+        else runner.research_website_patterns(db, job=job, category=category)
+    )
     if research["status"] != "researched":
         research = reference_patterns(category) or research
     audit_service.record_event(
