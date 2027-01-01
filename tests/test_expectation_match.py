@@ -142,6 +142,10 @@ def test_full_expectation_match_sealed_and_dual_approval_flow(
         assert token not in str(meta)
         assert isinstance(meta.get("token_hash"), str) and len(meta["token_hash"]) == 64
 
+    # Regression: invalid/foreign request_id returns 404 (not 500).
+    assert client.get("/api/v1/requests/00000000-0000-0000-0000-000000000000/alignment").status_code == 404
+    assert client.get("/api/v1/requests/00000000-0000-0000-0000-000000000000/alignment/question-pack").status_code == 404
+
     # Invalid client token must return 404.
     anon_check = TestClient(client.app)
     assert anon_check.get("/api/v1/align/not-a-real-token").status_code == 404
@@ -211,6 +215,54 @@ def test_full_expectation_match_sealed_and_dual_approval_flow(
     assert res_c_ok.status_code == 200
     q1_ok = next(q for q in res_c_ok.json()["session"]["questions"] if q["id"] == q1_id)
     assert q1_ok["state"] == "agreed_by_both"
+
+    # Regression: idempotent retry of identical client answers succeeds (200).
+    retry_ok = anon_client.post(
+        f"/api/v1/align/{token}/answers",
+        json={
+            "answers": [
+                {"question_id": q1_id, "choice_key": "after_approval"},
+                {"question_id": q2_id, "choice_key": "pickup"},
+            ]
+        },
+    )
+    assert retry_ok.status_code == 200
+
+    # Regression: overwriting submitted client answers is blocked (409 answers_locked).
+    overwrite_blocked = anon_client.post(
+        f"/api/v1/align/{token}/answers",
+        json={
+            "answers": [
+                {"question_id": q1_id, "choice_key": "on_submit"},
+                {"question_id": q2_id, "choice_key": "pickup"},
+            ]
+        },
+    )
+    assert overwrite_blocked.status_code == 409
+
+    # Regression: invalid question_id and invalid choice_key return 400.
+    bad_q = anon_client.post(
+        f"/api/v1/align/{token}/approve",
+        json={"question_id": "nonexistent-q", "resolution_text": exact_text},
+    )
+    assert bad_q.status_code == 400
+    bad_opt = anon_client.post(
+        f"/api/v1/align/{token}/answers",
+        json={"answers": [{"question_id": q1_id, "choice_key": "bogus_option"}]},
+    )
+    assert bad_opt.status_code == 400
+
+    # Regression: freelancer overwriting submitted answers is blocked (409 answers_locked).
+    f_overwrite = client.post(
+        f"/api/v1/requests/{req_id}/alignment/freelancer-answers",
+        json={
+            "answers": [
+                {"question_id": q1_id, "choice_key": "after_approval"},
+                {"question_id": q2_id, "choice_key": "pickup"},
+            ]
+        },
+    )
+    assert f_overwrite.status_code == 409
 
 
 def test_question_pack_groups_and_waves(client: TestClient) -> None:

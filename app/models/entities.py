@@ -109,6 +109,7 @@ class AuditEvent(Base):
     __table_args__ = (
         Index("ix_audit_events_owner_created", "owner_id", "created_at"),
         Index("ix_audit_events_project_created", "project_id", "created_at"),
+        Index("ix_audit_events_entity_lookup", "entity_type", "entity_id", "action"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)

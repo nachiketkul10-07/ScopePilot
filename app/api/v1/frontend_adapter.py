@@ -918,14 +918,24 @@ def _build_decisions_workspace(
         if not opt_keys:
             continue
         affected = tuple(str(name) for name in d.get("affected_deliverables") or [])
-        artifacts_map = {k: affected for k in opt_keys} if affected else None
+        artifacts_map: dict[str, tuple[str, ...]] = {}
+        for o in d.get("options") or []:
+            k = str(o.get("key") or "")
+            lbl = str(o.get("label") or "").strip()
+            if not k:
+                continue
+            if affected and len(opt_keys) > 1 and lbl:
+                # Each option produces its own option-specific artifact variant until resolved.
+                artifacts_map[k] = tuple(f"{name}: {lbl}" for name in affected)
+            elif affected:
+                artifacts_map[k] = affected
         resolved_val = str(d["answer"]) if d["review_state"] == "answered" and d.get("answer") else None
         wde_vars.append(
             WDEVariable(
                 key=str(d["code"]),
                 options=opt_keys,
                 resolved_value=resolved_val,
-                artifacts_by_option=artifacts_map,
+                artifacts_by_option=artifacts_map or None,
             )
         )
     wde_res = evaluate_workflow_divergence(

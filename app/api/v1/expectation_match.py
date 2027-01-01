@@ -276,6 +276,8 @@ def get_alignment_question_pack(
         project = _resolve_project(db, owner_id, request_id)
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
+    if project is None:
+        return _error(status.HTTP_404_NOT_FOUND, "not_found", "Project request not found.")
 
     pack_raw = _build_question_pack(db, owner_id, project)
     pack, sections, gates = enrich_question_pack_with_sections(pack_raw)
@@ -306,6 +308,8 @@ def get_alignment_session(
         project = _resolve_project(db, owner_id, request_id)
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
+    if project is None:
+        return _error(status.HTTP_404_NOT_FOUND, "not_found", "Project request not found.")
 
     session = _latest_session_for_project(db, owner_id=owner_id, project_id=project.id)
     if session is None:
@@ -325,6 +329,8 @@ def create_alignment_session(
         project = _resolve_project(db, owner_id, request_id)
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
+    if project is None:
+        return _error(status.HTTP_404_NOT_FOUND, "not_found", "Project request not found.")
 
     meta = _project_meta(db, owner_id, project.id)
     questions: list[dict[str, Any]] = []
@@ -404,6 +410,57 @@ def create_alignment_session(
     return {"session": serialize_session_view({**session, "raw_token": raw_token}, viewer="freelancer")}
 
 
+def _validate_answer_submissions(
+    session: dict[str, Any],
+    answers: list[AlignmentAnswerIn],
+) -> tuple[dict[str, dict[str, str]] | None, JSONResponse | None]:
+    """Validate question IDs and choice keys against the session schema."""
+    questions = session.get("questions") or []
+    allowed_by_qid: dict[str, set[str]] = {
+        str(q["id"]): {str(o.get("key") or "").strip() for o in (q.get("options") or [])}
+        for q in questions
+    }
+    normalized: dict[str, dict[str, str]] = {}
+    for item in answers:
+        if item.question_id not in allowed_by_qid:
+            return None, _error(
+                status.HTTP_400_BAD_REQUEST,
+                "invalid_question",
+                f"Question '{item.question_id}' does not belong to this alignment session.",
+            )
+        choice_key = item.choice_key.strip()
+        if choice_key not in allowed_by_qid[item.question_id]:
+            return None, _error(
+                status.HTTP_400_BAD_REQUEST,
+                "invalid_option",
+                f"Choice '{choice_key}' is not a valid option for question '{item.question_id}'.",
+            )
+        normalized[item.question_id] = {
+            "choice_key": choice_key,
+            "free_text": item.free_text.strip(),
+        }
+    return normalized, None
+
+
+def _answers_match_existing(
+    existing: dict[str, dict[str, Any]],
+    incoming: dict[str, dict[str, str]],
+) -> bool:
+    """Return True if incoming submission is an exact idempotent retry of stored answers."""
+    if not existing:
+        return False
+    for qid, inc in incoming.items():
+        prev = existing.get(qid)
+        if not prev:
+            return False
+        if (
+            str(prev.get("choice_key") or "").strip() != inc["choice_key"]
+            or str(prev.get("free_text") or "").strip() != inc["free_text"]
+        ):
+            return False
+    return True
+
+
 @router.post("/requests/{request_id}/alignment/freelancer-answers")
 def submit_freelancer_alignment_answers(
     request_id: str,
@@ -416,6 +473,8 @@ def submit_freelancer_alignment_answers(
         project = _resolve_project(db, owner_id, request_id)
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
+    if project is None:
+        return _error(status.HTTP_404_NOT_FOUND, "not_found", "Project request not found.")
 
     session = _latest_session_for_project(db, owner_id=owner_id, project_id=project.id)
     if session is None:
@@ -423,16 +482,27 @@ def submit_freelancer_alignment_answers(
     if is_expired(str(session.get("expires_at") or "")):
         return _error(status.HTTP_410_GONE, "link_expired", "Alignment session has expired.")
 
+    incoming, err = _validate_answer_submissions(session, payload.answers)
+    if err is not None:
+        return err
+    assert incoming is not None
+
     valid_qids = {str(q["id"]) for q in session.get("questions") or []}
     f_answers = dict(session.get("freelancer_answers") or {})
-    for item in payload.answers:
-        if item.question_id not in valid_qids:
-            continue
-        f_answers[item.question_id] = {
-            "choice_key": item.choice_key.strip(),
-            "free_text": item.free_text.strip(),
-            "submitted_at": utcnow().isoformat(),
-        }
+
+    # Once submitted, allow exact idempotent retries but block silent overwrites.
+    if session.get("freelancer_submitted"):
+        if _answers_match_existing(f_answers, incoming):
+            return {"session": serialize_session_view(session, viewer="freelancer")}
+        return _error(
+            status.HTTP_409_CONFLICT,
+            "answers_locked",
+            "Submitted freelancer answers are locked and cannot be overwritten.",
+        )
+
+    now_iso = utcnow().isoformat()
+    for qid, ans in incoming.items():
+        f_answers[qid] = {**ans, "submitted_at": now_iso}
     session["freelancer_answers"] = f_answers
     session["freelancer_submitted"] = len(f_answers) >= len(valid_qids)
     _save_session(db, owner_id=owner_id, project_id=project.id, session=session)
@@ -451,15 +521,26 @@ def freelancer_resolve_mismatch(
         project = _resolve_project(db, owner_id, request_id)
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
+    if project is None:
+        return _error(status.HTTP_404_NOT_FOUND, "not_found", "Project request not found.")
 
     session = _latest_session_for_project(db, owner_id=owner_id, project_id=project.id)
     if session is None:
         return _error(status.HTTP_404_NOT_FOUND, "not_found", "No active alignment session.")
+    if is_expired(str(session.get("expires_at") or "")):
+        return _error(status.HTTP_410_GONE, "link_expired", "Alignment session has expired.")
     if not (session.get("freelancer_submitted") and session.get("client_submitted")):
         return _error(
             status.HTTP_409_CONFLICT,
             "answers_sealed",
             "Both sides must submit independent answers before resolving mismatches.",
+        )
+    valid_qids = {str(q["id"]) for q in session.get("questions") or []}
+    if payload.question_id not in valid_qids:
+        return _error(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_question",
+            f"Question '{payload.question_id}' does not belong to this alignment session.",
         )
 
     resolutions = dict(session.get("resolutions") or {})
@@ -504,16 +585,27 @@ def client_submit_alignment_answers(
     if is_expired(str(session.get("expires_at") or "")):
         return _error(status.HTTP_410_GONE, "link_expired", "This alignment link has expired.")
 
+    incoming, err = _validate_answer_submissions(session, payload.answers)
+    if err is not None:
+        return err
+    assert incoming is not None
+
     valid_qids = {str(q["id"]) for q in session.get("questions") or []}
     c_answers = dict(session.get("client_answers") or {})
-    for item in payload.answers:
-        if item.question_id not in valid_qids:
-            continue
-        c_answers[item.question_id] = {
-            "choice_key": item.choice_key.strip(),
-            "free_text": item.free_text.strip(),
-            "submitted_at": utcnow().isoformat(),
-        }
+
+    # Once submitted, allow exact idempotent retries but block silent overwrites/replays.
+    if session.get("client_submitted"):
+        if _answers_match_existing(c_answers, incoming):
+            return {"session": serialize_session_view(session, viewer="client")}
+        return _error(
+            status.HTTP_409_CONFLICT,
+            "answers_locked",
+            "Submitted client answers are locked and cannot be overwritten.",
+        )
+
+    now_iso = utcnow().isoformat()
+    for qid, ans in incoming.items():
+        c_answers[qid] = {**ans, "submitted_at": now_iso}
     session["client_answers"] = c_answers
     session["client_submitted"] = len(c_answers) >= len(valid_qids)
     _save_session(db, owner_id=owner_id, project_id=project_id, session=session)
@@ -537,6 +629,13 @@ def client_approve_resolution(
             status.HTTP_409_CONFLICT,
             "answers_sealed",
             "Both sides must submit independent answers before approving a resolution.",
+        )
+    valid_qids = {str(q["id"]) for q in session.get("questions") or []}
+    if payload.question_id not in valid_qids:
+        return _error(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_question",
+            f"Question '{payload.question_id}' does not belong to this alignment session.",
         )
 
     resolutions = dict(session.get("resolutions") or {})

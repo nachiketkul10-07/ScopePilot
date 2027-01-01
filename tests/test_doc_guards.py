@@ -146,4 +146,30 @@ def test_adapter_wde_cap_supports_demo_scenario(client) -> None:
     assert data["wde_summary"]["cap"] == 64
     assert data["wde_summary"]["abstained"] is False
     assert data["wde_summary"]["total_combinations"] <= 64
+    # Unresolved multi-option decisions must produce genuine conditional artifacts.
+    assert len(data["wde_summary"]["conditional_artifacts"]) >= 1
+
+    # Resolving one decision must prune combinations and reduce conditional artifacts.
+    open_multi = next(
+        d
+        for d in data["decisions"]
+        if d["review_state"] == "open" and len(d.get("options") or []) >= 2
+    )
+    chosen_opt = open_multi["options"][0]["key"]
+    prev_combos = data["wde_summary"]["total_combinations"]
+    prev_cond = len(data["wde_summary"]["conditional_artifacts"])
+
+    upd = client.patch(
+        f"/api/v1/decisions/{open_multi['id']}",
+        json={
+            "action": "answer",
+            "answer": chosen_opt,
+            "row_version": open_multi["row_version"],
+        },
+    )
+    assert upd.status_code == 200
+
+    after = client.get(f"/api/v1/requests/{req_id}/decisions").json()
+    assert after["wde_summary"]["total_combinations"] < prev_combos
+    assert len(after["wde_summary"]["conditional_artifacts"]) < prev_cond
 
