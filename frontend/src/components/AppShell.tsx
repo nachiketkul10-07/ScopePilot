@@ -71,6 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentNav = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
   const counts = activeRequest?.counts;
+  const isDemoUser = Boolean(user?.email?.toLowerCase().endsWith('@scopepilot.invalid'));
   const readKey = `scopepilot_read_${user?.id || 'demo'}`;
   const [readIds, setReadIds] = useState<string[]>(() => {
     try {
@@ -372,7 +373,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Bottom Demo Guide Toggle + User Card */}
         <div className="p-3 border-t border-teal-border/15 flex flex-col gap-2.5 shrink-0 relative z-10">
-          {!demoPanelOpen && !isNarrow && (
+          {isDemoUser && !demoPanelOpen && !isNarrow && (
             <button
               type="button"
               onClick={() => setDemoPanelOpen(true)}
@@ -589,8 +590,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ))}
       </div>
 
-      {/* Judge Demo Guide */}
-      <GuidedDemoPanel />
+      {/* Judge Demo Guide (demo sessions only) */}
+      {isDemoUser && <GuidedDemoPanel />}
     </div>
   );
 }

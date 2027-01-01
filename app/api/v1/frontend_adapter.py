@@ -1539,7 +1539,7 @@ def list_requests_adapter(
     settings: Settings = Depends(get_settings),
 ) -> list[dict[str, Any]]:
     projects, _ = projects_service.list_projects(db, owner_id=ctx.user.id, limit=100, offset=0)
-    if not projects:
+    if not projects and ctx.user.email.lower().endswith("@scopepilot.invalid"):
         demo = _seed_demo_project(db, ctx.user.id, settings)
         projects = [demo]
     return [_serialize_request_summary(db, ctx.user.id, p) for p in projects]
