@@ -34,6 +34,9 @@ const CLIP_URLS: Record<ClipKey, string> = {
 const ScopePilot3DStage = lazy(() =>
   import('../components/landing/ScopePilot3DStage').then((m) => ({ default: m.ScopePilot3DStage })),
 );
+const MascotShowcase = lazy(() =>
+  import('../components/landing/MascotShowcase').then((m) => ({ default: m.MascotShowcase })),
+);
 
 export function LandingPage() {
   const storyTrackRef = useRef<HTMLDivElement>(null);
@@ -633,10 +636,10 @@ export function LandingPage() {
           onPointerLeave={endDrag}
           className="sticky top-0 h-screen w-full overflow-hidden select-none cursor-grab active:cursor-grabbing"
         >
-          {/* Giant subtle ScopePilot watermark in background (borrowed polish!) */}
+          {/* Giant subtle outlined ScopePilot watermark in background (ZIP studio design in our Oxblood palette!) */}
           <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
             <span
-              className="text-[16vw] font-extrabold tracking-[-0.04em] text-navy/[0.04] whitespace-nowrap"
+              className="outline-watermark text-[16vw] font-extrabold tracking-[-0.04em] whitespace-nowrap"
               style={{ fontFamily: '"Plus Jakarta Sans", Inter, sans-serif' }}
             >
               SCOPEPILOT
@@ -664,7 +667,9 @@ export function LandingPage() {
               transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
               className="w-full max-w-lg"
             >
-              <div className="bg-surface border border-teal-border rounded-2xl px-4 py-2.5 shadow-elevated">
+              <div className="paper-card crop-frame rounded-2xl px-4 py-2.5">
+                <span className="crop-corner-bl" aria-hidden="true" />
+                <span className="crop-corner-br" aria-hidden="true" />
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-unclear-text">
                     <span className="relative flex h-2 w-2">
@@ -791,10 +796,19 @@ export function LandingPage() {
                   <span>Paste your own message</span>
                 </Link>
               </div>
+              <p className="mt-6 inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+                <ChevronDown className="w-3.5 h-3.5 text-teal animate-bounce" />
+                <span>Scroll to meet the studio team</span>
+              </p>
             </div>
           </motion.div>
         </div>
       </section>
+
+      {/* After-scene: Exact ZIP chibi cartoon bots explaining each ScopePilot function (Oxblood / Champagne palette) */}
+      <Suspense fallback={null}>
+        <MascotShowcase />
+      </Suspense>
     </div>
   );
 }

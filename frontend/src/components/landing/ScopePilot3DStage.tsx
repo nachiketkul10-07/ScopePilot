@@ -367,8 +367,11 @@ function HumanFigure({
       mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, dampRate, dt);
     }
 
-    // Rosy cheek warmth rises gently when happy / celebrating
-    const targetCheek = mood === 'celebrating' ? 0.42 : mood === 'confident' ? 0.28 : 0.16;
+    // Soft rosy blush on Maya (female); very subtle natural warmth on Rohan/Kabir/Sam (male)
+    const isFemale = style === 'bob';
+    const targetCheek = isFemale
+      ? mood === 'celebrating' ? 0.64 : mood === 'confident' ? 0.52 : mood === 'surprised' ? 0.55 : 0.36
+      : mood === 'surprised' ? 0.14 : 0.06;
     if (cheekLRef.current && cheekRRef.current) {
       cheekLRef.current.opacity = THREE.MathUtils.damp(cheekLRef.current.opacity, targetCheek, 4, dt);
       cheekRRef.current.opacity = THREE.MathUtils.damp(cheekRRef.current.opacity, targetCheek, 4, dt);
@@ -448,96 +451,97 @@ function HumanFigure({
 
   return (
     <group ref={rootRef} position={position} rotation={[0, rotationY, 0]} scale={[1.18, 1.18, 1.18]}>
-      {/* Tailored Legs + White Sneakers with Dark Sole */}
-      <group ref={legLRef} position={[-0.105, 0.78, 0]}>
-        <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.72} />
+      {/* Cute cartoon stubby legs + rounded shoes with cel-shaded #292326 outline */}
+      <group ref={legLRef} position={[-0.145, 0.52, 0]}>
+        <mesh position={[0, -0.22, 0]}>
+          <capsuleGeometry args={[0.088, 0.24, 6, 12]} />
+          <meshStandardMaterial color={pants} roughness={0.62} />
         </mesh>
-        <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.135, 0.078, 0.24]} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.0, 0.62, 1.35]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
           <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
         </mesh>
-        <mesh position={[0, -0.748, 0.055]}>
-          <boxGeometry args={[0.14, 0.022, 0.245]} />
-          <meshStandardMaterial color="#292326" roughness={0.55} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.08, 0.68, 1.43]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
       </group>
-      <group ref={legRRef} position={[0.105, 0.78, 0]}>
-        <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.72} />
+      <group ref={legRRef} position={[0.145, 0.52, 0]}>
+        <mesh position={[0, -0.22, 0]}>
+          <capsuleGeometry args={[0.088, 0.24, 6, 12]} />
+          <meshStandardMaterial color={pants} roughness={0.62} />
         </mesh>
-        <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.135, 0.078, 0.24]} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.0, 0.62, 1.35]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
           <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
         </mesh>
-        <mesh position={[0, -0.748, 0.055]}>
-          <boxGeometry args={[0.14, 0.022, 0.245]} />
-          <meshStandardMaterial color="#292326" roughness={0.55} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.08, 0.68, 1.43]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
       </group>
 
-      {/* Waist & Belt Detail */}
-      <mesh position={[0, 0.85, 0]}>
-        <cylinderGeometry args={[0.2, 0.185, 0.16, 14]} />
-        <meshStandardMaterial color={pants} roughness={0.7} />
+      {/* Torso: straight broad-shoulder jacket for male characters (Rohan/Kabir/Sam), soft silhouette for Maya */}
+      <mesh position={[0, 0.84, 0]}>
+        <cylinderGeometry args={style === 'bob' ? [0.24, 0.36, 0.68, 22] : [0.31, 0.26, 0.68, 22]} />
+        <meshStandardMaterial color={jacket} roughness={0.55} />
       </mesh>
-      <mesh position={[0, 0.915, 0]}>
-        <cylinderGeometry args={[0.204, 0.204, 0.036, 14]} />
-        <meshStandardMaterial color="#292326" roughness={0.45} />
-      </mesh>
-
-      {/* Tailored Jacket Torso + Open Lapels + Crisp Inner Shirt */}
-      <mesh position={[0, 1.19, 0]}>
-        <cylinderGeometry args={[0.242, 0.198, 0.56, 14]} />
-        <meshStandardMaterial color={jacket} roughness={0.56} />
-      </mesh>
-      <mesh position={[0, 1.2, 0.185]}>
-        <boxGeometry args={[0.145, 0.52, 0.055]} />
-        <meshStandardMaterial color={inner} roughness={0.6} />
-      </mesh>
-      <mesh position={[-0.088, 1.37, 0.198]} rotation={[0.14, 0, -0.18]}>
-        <boxGeometry args={[0.048, 0.22, 0.03]} />
-        <meshStandardMaterial color={jacket} roughness={0.5} />
-      </mesh>
-      <mesh position={[0.088, 1.37, 0.198]} rotation={[0.14, 0, 0.18]}>
-        <boxGeometry args={[0.048, 0.22, 0.03]} />
-        <meshStandardMaterial color={jacket} roughness={0.5} />
-      </mesh>
-      {/* Shoulders */}
-      <mesh position={[0, 1.44, 0]} scale={[1.15, 0.46, 0.72]}>
-        <sphereGeometry args={[0.225, 14, 10]} />
-        <meshStandardMaterial color={jacket} roughness={0.56} />
+      <mesh position={[0, 0.84, 0]} scale={[1.045, 1.03, 1.045]}>
+        <cylinderGeometry args={style === 'bob' ? [0.24, 0.36, 0.68, 22] : [0.31, 0.26, 0.68, 22]} />
+        <meshBasicMaterial color="#292326" side={THREE.BackSide} />
       </mesh>
 
-      {/* Articulated Left Arm (smooth rounded shoulder cap!) */}
-      <group ref={armLRef} position={[-0.24, 1.4, 0]}>
-        <mesh position={[0, 0, 0]}>
-          <sphereGeometry args={[0.068, 10, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+      {/* Cute Center Inner Shirt Strip + Accent Button */}
+      <mesh position={[0, 0.86, 0.22]} rotation={[-0.14, 0, 0]}>
+        <boxGeometry args={[0.13, 0.44, 0.06]} />
+        <meshStandardMaterial color={inner} roughness={0.58} />
+      </mesh>
+      <mesh position={[0, 0.86, 0.285]} scale={[1, 1, 0.45]}>
+        <sphereGeometry args={[0.044, 12, 12]} />
+        <meshStandardMaterial color={isGuide ? '#D9BFA5' : '#642B38'} roughness={0.45} />
+      </mesh>
+
+      {/* Scarf / Collar Ring */}
+      <mesh position={[0, 1.18, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.24, 0.062, 12, 26]} />
+        <meshStandardMaterial color={isGuide ? '#D9BFA5' : style === 'bob' ? '#642B38' : style === 'swept' ? '#D9BFA5' : '#873F4C'} roughness={0.48} />
+      </mesh>
+      <mesh position={[0, 1.18, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1.06, 1.06, 1.08]}>
+        <torusGeometry args={[0.24, 0.062, 12, 26]} />
+        <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+      </mesh>
+
+      {/* Articulated Cartoon Left Arm (capsule sleeve + outline + stubby hand!) */}
+      <group ref={armLRef} position={[-0.31, 1.1, 0]}>
+        <mesh position={[0, -0.11, 0.02]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshStandardMaterial color={jacket} roughness={0.55} />
         </mesh>
-        <mesh position={[0, -0.15, 0]}>
-          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+        <mesh position={[0, -0.11, 0.02]} scale={[1.07, 1.05, 1.07]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <group ref={forearmLRef} position={[0, -0.29, 0]}>
-          <mesh position={[0, -0.13, 0]}>
-            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
-            <meshStandardMaterial color={jacket} roughness={0.56} />
+        <group ref={forearmLRef} position={[0, -0.23, 0.03]}>
+          <mesh position={[0, -0.11, 0]}>
+            <capsuleGeometry args={[0.074, 0.14, 6, 12]} />
+            <meshStandardMaterial color={jacket} roughness={0.55} />
           </mesh>
-          <mesh position={[0, -0.27, 0]}>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color={skin} roughness={0.48} />
+          <mesh position={[0, -0.22, 0.02]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshStandardMaterial color={skin} roughness={0.52} />
+          </mesh>
+          <mesh position={[0, -0.22, 0.02]} scale={[1.08, 1.08, 1.08]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshBasicMaterial color="#292326" side={THREE.BackSide} />
           </mesh>
           {isGuide && (
-            <group position={[0.04, -0.27, 0.11]} rotation={[-1.08, 0.1, 0]}>
+            <group position={[0.05, -0.22, 0.13]} rotation={[-1.08, 0.1, 0]}>
               <mesh>
-                <boxGeometry args={[0.32, 0.22, 0.024]} />
+                <boxGeometry args={[0.34, 0.24, 0.028]} />
                 <meshStandardMaterial color="#292326" roughness={0.35} />
               </mesh>
-              <mesh position={[0, 0, 0.014]}>
-                <planeGeometry args={[0.28, 0.18]} />
+              <mesh position={[0, 0, 0.016]}>
+                <planeGeometry args={[0.3, 0.19]} />
                 <meshStandardMaterial color="#873F4C" emissive="#873F4C" emissiveIntensity={0.85} />
               </mesh>
             </group>
@@ -545,145 +549,204 @@ function HumanFigure({
         </group>
       </group>
 
-      {/* Articulated Right Arm (smooth rounded shoulder cap!) + Champagne Watch on Sam */}
-      <group ref={armRRef} position={[0.24, 1.4, 0]}>
-        <mesh position={[0, 0, 0]}>
-          <sphereGeometry args={[0.068, 10, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+      {/* Articulated Cartoon Right Arm (capsule sleeve + outline + Champagne Watch on Sam!) */}
+      <group ref={armRRef} position={[0.31, 1.1, 0]}>
+        <mesh position={[0, -0.11, 0.02]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshStandardMaterial color={jacket} roughness={0.55} />
         </mesh>
-        <mesh position={[0, -0.15, 0]}>
-          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+        <mesh position={[0, -0.11, 0.02]} scale={[1.07, 1.05, 1.07]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <group ref={forearmRRef} position={[0, -0.29, 0]}>
-          <mesh position={[0, -0.13, 0]}>
-            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
-            <meshStandardMaterial color={jacket} roughness={0.56} />
+        <group ref={forearmRRef} position={[0, -0.23, 0.03]}>
+          <mesh position={[0, -0.11, 0]}>
+            <capsuleGeometry args={[0.074, 0.14, 6, 12]} />
+            <meshStandardMaterial color={jacket} roughness={0.55} />
           </mesh>
           {isGuide && (
-            <mesh position={[0, -0.22, 0]}>
-              <cylinderGeometry args={[0.048, 0.048, 0.028, 10]} />
+            <mesh position={[0, -0.17, 0.01]}>
+              <cylinderGeometry args={[0.068, 0.068, 0.032, 12]} />
               <meshStandardMaterial color="#D9BFA5" metalness={0.55} roughness={0.3} />
             </mesh>
           )}
-          <mesh position={[0, -0.27, 0]}>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color={skin} roughness={0.48} />
+          <mesh position={[0, -0.22, 0.02]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshStandardMaterial color={skin} roughness={0.52} />
+          </mesh>
+          <mesh position={[0, -0.22, 0.02]} scale={[1.08, 1.08, 1.08]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshBasicMaterial color="#292326" side={THREE.BackSide} />
           </mesh>
         </group>
       </group>
 
-      {/* Sculpted Neck */}
-      <mesh position={[0, 1.54, 0]}>
-        <cylinderGeometry args={[0.058, 0.068, 0.15, 10]} />
-        <meshStandardMaterial color={skin} roughness={0.5} />
-      </mesh>
+      {/* Big Adorable Cel-Shaded Chibi Head (recolored strictly to ScopePilot palette!) */}
+      <group ref={headRef} position={[0, 1.56, 0]}>
+        <mesh scale={[1.09, 0.96, 1.0]}>
+          <sphereGeometry args={[0.37, 26, 22]} />
+          <meshStandardMaterial color={skin} roughness={0.56} />
+        </mesh>
+        <mesh scale={[1.135, 1.005, 1.045]}>
+          <sphereGeometry args={[0.37, 26, 22]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+        </mesh>
+        {/* Cute Chibi Ears */}
+        {[-0.39, 0.39].map((ex) => (
+          <group key={ex} position={[ex, -0.02, -0.01]}>
+            <mesh scale={[0.62, 1.0, 0.72]}>
+              <sphereGeometry args={[0.074, 10, 10]} />
+              <meshStandardMaterial color={skin} roughness={0.56} />
+            </mesh>
+            <mesh scale={[0.69, 1.08, 0.79]}>
+              <sphereGeometry args={[0.074, 10, 10]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+            </mesh>
+          </group>
+        ))}
 
-      {/* Detailed Sculpted Head */}
-      <group ref={headRef} position={[0, 1.77, 0]}>
-        <mesh scale={[0.93, 1.04, 0.96]}>
-          <sphereGeometry args={[0.205, 18, 16]} />
-          <meshStandardMaterial color={skin} roughness={0.46} />
+        {/* Hair Cap Dome + Side Bangs + Front Fringe Cones */}
+        <mesh position={[0, 0.035, -0.01]} rotation={[-0.16, 0, 0]} scale={[1.11, 1.0, 1.06]}>
+          <sphereGeometry args={[0.388, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
+          <meshStandardMaterial color={hair} roughness={0.48} />
         </mesh>
-        {/* Ears */}
-        <mesh position={[-0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
-          <sphereGeometry args={[0.048, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
+        <mesh position={[0, 0.035, -0.01]} rotation={[-0.16, 0, 0]} scale={[1.15, 1.04, 1.1]}>
+          <sphereGeometry args={[0.388, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <mesh position={[0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
-          <sphereGeometry args={[0.048, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
-        </mesh>
-        {/* Subtle nose */}
-        <mesh position={[0, -0.014, 0.195]} scale={[0.58, 0.95, 0.62]}>
-          <sphereGeometry args={[0.025, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
-        </mesh>
+        {style === 'bob' &&
+          [-1, 1].map((side) => (
+            <mesh key={side} position={[side * 0.33, -0.02, 0.13]} rotation={[0.14, 0, side * 0.22]}>
+              <capsuleGeometry args={[0.064, 0.18, 6, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+          ))}
+        {(style === 'bob' ? [-2, -1, 0, 1, 2] : [-1, 0, 1]).map((i) => (
+          <mesh
+            key={i}
+            position={[i * (style === 'bob' ? 0.095 : 0.12), (style === 'bob' ? 0.18 : 0.23) + Math.abs(i) * 0.012, 0.29 - Math.abs(i) * 0.025]}
+            rotation={[2.92, 0, i * 0.14]}
+          >
+            <coneGeometry args={[style === 'bob' ? 0.072 : 0.068, style === 'bob' ? 0.19 : 0.14, 8]} />
+            <meshStandardMaterial color={hair} roughness={0.48} />
+          </mesh>
+        ))}
 
-        {/* Distinct Tailored Hairstyles */}
-        <mesh position={[0, 0.075, -0.02]}>
-          <sphereGeometry args={[0.214, 18, 12, 0, Math.PI * 2, 0, style === 'bob' ? Math.PI * 0.58 : Math.PI * 0.5]} />
-          <meshStandardMaterial color={hair} roughness={0.65} />
-        </mesh>
+        {/* Distinct Hair & Headgear Matching Each Character's Voice Gender */}
         {style === 'bob' && (
-          <>
-            <mesh position={[-0.168, -0.055, -0.03]}>
-              <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.65} />
+          <group position={[-0.06, 0.38, -0.02]} rotation={[0, 0, 0.22]}>
+            <mesh>
+              <cylinderGeometry args={[0.31, 0.22, 0.11, 20]} />
+              <meshStandardMaterial color="#642B38" roughness={0.48} />
             </mesh>
-            <mesh position={[0.168, -0.055, -0.03]}>
-              <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.65} />
+            <mesh scale={[1.05, 1.1, 1.05]}>
+              <cylinderGeometry args={[0.31, 0.22, 0.11, 20]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
             </mesh>
-          </>
+            <mesh position={[-0.02, 0.065, 0]}>
+              <sphereGeometry args={[0.036, 8, 8]} />
+              <meshStandardMaterial color="#D9BFA5" roughness={0.4} />
+            </mesh>
+          </group>
         )}
-        {(style === 'swept' || style === 'guide') && (
-          <mesh position={[style === 'guide' ? -0.02 : 0.03, 0.185, 0.09]} rotation={[0.22, 0, style === 'guide' ? 0.2 : -0.22]} scale={[1.3, 0.52, 0.68]}>
-            <sphereGeometry args={[0.09, 10, 8]} />
-            <meshStandardMaterial color={hair} roughness={0.62} />
+        {style === 'short' && (
+          /* Rohan: neat short cropped masculine cut with subtle side part */
+          <mesh position={[0.04, 0.37, 0.04]} rotation={[0.18, 0, -0.18]} scale={[1.45, 0.55, 0.9]}>
+            <sphereGeometry args={[0.16, 12, 10]} />
+            <meshStandardMaterial color={hair} roughness={0.48} />
           </mesh>
         )}
+        {style === 'swept' && (
+          /* Kabir: crisp swept-up masculine quiff spikes (no headband!) */
+          <group>
+            <mesh position={[0, 0.37, 0.1]} rotation={[-0.38, 0, -0.12]} scale={[1.3, 0.62, 0.95]}>
+              <sphereGeometry args={[0.15, 12, 10]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[-0.1, 0.41, 0.02]} rotation={[-0.25, 0, 0.22]}>
+              <coneGeometry args={[0.075, 0.18, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[0.1, 0.41, 0.02]} rotation={[-0.25, 0, -0.22]}>
+              <coneGeometry args={[0.075, 0.18, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+          </group>
+        )}
+        {style === 'guide' && (
+          /* Sam: stylish modern brushed-back male quiff (NO bun, NO hair clip!) */
+          <group>
+            <mesh position={[0, 0.37, 0.08]} rotation={[-0.42, 0, -0.08]} scale={[1.55, 0.68, 1.15]}>
+              <sphereGeometry args={[0.15, 14, 10]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[0, 0.36, 0.08]} rotation={[-0.42, 0, -0.08]} scale={[1.63, 0.75, 1.22]}>
+              <sphereGeometry args={[0.15, 14, 10]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+            </mesh>
+          </group>
+        )}
 
-        {/* Eyes with white sclera, pupil & specular catchlight + smooth blinking */}
-        {[-0.068, 0.068].map((ex, i) => (
-          <group key={ex} ref={i === 0 ? eyeLRef : eyeRRef} position={[ex, 0.018, 0.182]}>
-            <mesh scale={[1.05, 1.0, 0.45]}>
-              <sphereGeometry args={[0.03, 8, 8]} />
-              <meshBasicMaterial color="#FCFAF7" />
+        {/* Glossy Anime Eyes + Dual Catchlights + Blink Scale Support */}
+        {[-0.148, 0.148].map((ex, i) => (
+          <group key={ex} ref={i === 0 ? eyeLRef : eyeRRef} position={[ex, -0.012, 0.34]}>
+            <mesh scale={[0.92, 1.22, 0.42]}>
+              <sphereGeometry args={[0.056, 14, 14]} />
+              <meshStandardMaterial color="#292326" roughness={0.14} metalness={0.08} />
             </mesh>
-            <mesh position={[0, 0, 0.012]}>
+            <mesh position={[-0.014, 0.024, 0.022]}>
               <sphereGeometry args={[0.018, 8, 8]} />
-              <meshStandardMaterial color="#292326" roughness={0.2} />
+              <meshBasicMaterial color="#FFFFFF" />
             </mesh>
-            <mesh position={[0.006, 0.006, 0.026]}>
-              <sphereGeometry args={[0.005, 6, 6]} />
+            <mesh position={[0.016, -0.022, 0.022]}>
+              <sphereGeometry args={[0.008, 6, 6]} />
               <meshBasicMaterial color="#FFFFFF" />
             </mesh>
           </group>
         ))}
 
-        {/* Expressive Eyebrows */}
-        <mesh ref={browLRef} position={[-0.068, 0.07, 0.19]}>
-          <boxGeometry args={[0.052, 0.012, 0.012]} />
+        {/* Expressive Cartoon Eyebrows (slightly thicker & bolder on male characters) */}
+        <mesh ref={browLRef} position={[-0.148, 0.072, 0.34]}>
+          <boxGeometry args={[style === 'bob' ? 0.095 : 0.108, style === 'bob' ? 0.018 : 0.028, 0.018]} />
           <meshStandardMaterial color={hair} />
         </mesh>
-        <mesh ref={browRRef} position={[0.068, 0.07, 0.19]}>
-          <boxGeometry args={[0.052, 0.012, 0.012]} />
+        <mesh ref={browRRef} position={[0.148, 0.072, 0.34]}>
+          <boxGeometry args={[style === 'bob' ? 0.095 : 0.108, style === 'bob' ? 0.018 : 0.028, 0.018]} />
           <meshStandardMaterial color={hair} />
         </mesh>
 
-        {/* Warm Rosy Cheeks (intensify on celebration!) */}
-        <mesh position={[-0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
-          <sphereGeometry args={[0.032, 8, 8]} />
-          <meshBasicMaterial ref={cheekLRef} color="#E08B8A" transparent opacity={0.16} />
+        {/* Warm Rosy Blush Cheeks (subtle on male characters) */}
+        <mesh position={[-0.228, -0.085, 0.3]} rotation={[0, -0.42, 0]} scale={[1.25, 0.65, 0.25]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshBasicMaterial ref={cheekLRef} color="#E69A97" transparent opacity={style === 'bob' ? 0.42 : 0.06} />
         </mesh>
-        <mesh position={[0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
-          <sphereGeometry args={[0.032, 8, 8]} />
-          <meshBasicMaterial ref={cheekRRef} color="#E08B8A" transparent opacity={0.16} />
+        <mesh position={[0.228, -0.085, 0.3]} rotation={[0, 0.42, 0]} scale={[1.25, 0.65, 0.25]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshBasicMaterial ref={cheekRRef} color="#E69A97" transparent opacity={style === 'bob' ? 0.42 : 0.06} />
         </mesh>
 
-        {/* Thin stylish glasses on Rohan */}
+        {/* Stylish Dark Charcoal Studio Glasses on Rohan */}
         {glasses && (
-          <group position={[0, 0.018, 0.205]}>
-            <mesh position={[-0.068, 0, 0]}>
-              <torusGeometry args={[0.045, 0.007, 6, 16]} />
-              <meshStandardMaterial color="#292326" metalness={0.5} />
+          <group position={[0, -0.012, 0.37]}>
+            <mesh position={[-0.148, 0, 0]}>
+              <torusGeometry args={[0.082, 0.013, 8, 22]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
-            <mesh position={[0.068, 0, 0]}>
-              <torusGeometry args={[0.045, 0.007, 6, 16]} />
-              <meshStandardMaterial color="#292326" metalness={0.5} />
+            <mesh position={[0.148, 0, 0]}>
+              <torusGeometry args={[0.082, 0.013, 8, 22]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
-            <mesh position={[0, 0.002, 0]}>
-              <boxGeometry args={[0.044, 0.007, 0.008]} />
-              <meshStandardMaterial color="#292326" />
+            <mesh position={[0, 0.005, 0]}>
+              <boxGeometry args={[0.11, 0.014, 0.012]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
           </group>
         )}
 
-        {/* Dynamic Mouth (initialized as subtle smile at z=Math.PI) */}
-        <mesh ref={mouthRef} position={[0, -0.068, 0.19]} rotation={[0, 0, Math.PI]}>
-          <torusGeometry args={[0.036, 0.0085, 6, 14, Math.PI]} />
-          <meshStandardMaterial color="#8A5240" />
+        {/* Dynamic Mouth (full real-time lip-sync + expression flip!) */}
+        <mesh ref={mouthRef} position={[0, -0.072, 0.352]} rotation={[0, 0, Math.PI]}>
+          <torusGeometry args={[0.044, 0.011, 8, 14, Math.PI]} />
+          <meshStandardMaterial color="#873F4C" />
         </mesh>
       </group>
 
