@@ -336,6 +336,29 @@ export interface AlignmentQuestion {
   resolution: AlignmentResolution | null;
 }
 
+export interface QuestionPackItem {
+  id: string;
+  code: string;
+  group: 'must_answer' | 'conflict' | 'can_confirm_later';
+  question: string;
+  why_it_matters: string;
+  options: AlignmentOption[];
+  version: number;
+  wave: number;
+}
+
+export interface QuestionPackResponse {
+  questions: QuestionPackItem[];
+  counts: {
+    total: number;
+    must_answer: number;
+    conflict: number;
+    can_confirm_later: number;
+    waves: number;
+  };
+  wave_size: number;
+}
+
 export interface AlignmentSession {
   session_id: string;
   project_title: string;

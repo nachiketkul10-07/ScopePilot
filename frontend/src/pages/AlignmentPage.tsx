@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AlignmentQuestion, AlignmentSession } from '../types/api';
+import type { AlignmentQuestion, AlignmentSession, QuestionPackItem } from '../types/api';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
@@ -55,6 +55,9 @@ function optionLabel(q: AlignmentQuestion, key?: string | null) {
 export function AlignmentPage() {
   const { activeRequest, pushToast } = useWorkspace();
   const [session, setSession] = useState<AlignmentSession | null>(null);
+  const [pack, setPack] = useState<QuestionPackItem[]>([]);
+  const [selectedPackIds, setSelectedPackIds] = useState<string[]>([]);
+  const [copiedPack, setCopiedPack] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,8 +70,17 @@ export function AlignmentPage() {
     if (!activeRequest) return;
     setLoading(true);
     try {
-      const res = await api.getAlignment(activeRequest.id);
+      const [res, packRes] = await Promise.all([
+        api.getAlignment(activeRequest.id),
+        api.getQuestionPack(activeRequest.id).catch(() => ({ questions: [] as QuestionPackItem[] })),
+      ]);
       setSession(res.session);
+      setPack(packRes.questions);
+      setSelectedPackIds((prev) =>
+        prev.length > 0
+          ? prev.filter((id) => packRes.questions.some((q) => q.id === id))
+          : packRes.questions.filter((q) => q.wave === 1).map((q) => q.id),
+      );
       if (res.session) {
         const initChoices: Record<string, { choice_key: string; free_text: string }> = {};
         const initRes: Record<string, string> = {};
@@ -97,11 +109,12 @@ export function AlignmentPage() {
     loadSession();
   }, [loadSession]);
 
-  const handleCreate = async () => {
+  const handleCreate = async (overrideIds?: string[]) => {
     if (!activeRequest) return;
     setCreating(true);
     try {
-      const res = await api.createAlignment(activeRequest.id, 72);
+      const ids = overrideIds ?? (selectedPackIds.length > 0 ? selectedPackIds.slice(0, 3) : undefined);
+      const res = await api.createAlignment(activeRequest.id, 72, ids);
       setSession(res.session);
       setChoices({});
       setResDrafts({});
@@ -110,6 +123,48 @@ export function AlignmentPage() {
       pushToast('error', err instanceof Error ? err.message : 'Could not create alignment session.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const togglePackId = (id: string) => {
+    setSelectedPackIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const copyClientMessage = async () => {
+    const chosen = pack.filter((q) => selectedPackIds.includes(q.id));
+    if (chosen.length === 0) {
+      pushToast('error', 'Select at least one question to copy.');
+      return;
+    }
+    const groups: { key: QuestionPackItem['group']; heading: string }[] = [
+      { key: 'must_answer', heading: '1) Must answer before we start' },
+      { key: 'conflict', heading: '2) Conflicts to clarify' },
+      { key: 'can_confirm_later', heading: '3) Details we can confirm later' },
+    ];
+    const lines: string[] = [
+      `Hi! Before we finalize the scope for "${activeRequest?.title || 'your project'}", could you confirm these points?`,
+      '',
+    ];
+    for (const g of groups) {
+      const items = chosen.filter((q) => q.group === g.key);
+      if (items.length === 0) continue;
+      lines.push(g.heading);
+      items.forEach((item, i) => {
+        lines.push(`  ${i + 1}. [${item.code}] ${item.question}`);
+        if (item.options.length > 0 && g.key === 'must_answer') {
+          lines.push(`     Options: ${item.options.map((o) => o.label).join(' / ')}`);
+        }
+      });
+      lines.push('');
+    }
+    lines.push('Reply directly here or let me know if you prefer a quick call.');
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedPack(true);
+      pushToast('success', `Copied ${chosen.length} grouped question(s) for WhatsApp / Email!`);
+      window.setTimeout(() => setCopiedPack(false), 2000);
+    } catch {
+      pushToast('error', 'Could not access clipboard.');
     }
   };
 
@@ -211,7 +266,7 @@ export function AlignmentPage() {
           <button
             type="button"
             disabled={creating}
-            onClick={handleCreate}
+            onClick={() => handleCreate()}
             className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold shadow-sm disabled:opacity-60"
           >
             {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
@@ -232,7 +287,7 @@ export function AlignmentPage() {
           <button
             type="button"
             disabled={creating}
-            onClick={handleCreate}
+            onClick={() => handleCreate()}
             className="btn-primary-gradient inline-flex items-center gap-1.5 h-10 px-5 rounded-lg text-white text-sm font-semibold"
           >
             {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
@@ -475,6 +530,119 @@ export function AlignmentPage() {
             </div>
           )}
         </>
+      )}
+
+      {/* Client Question Pack — share all deduplicated questions in waves or copy for WhatsApp/Email */}
+      {pack.length > 0 && (
+        <div className="bg-surface border border-line rounded-2xl p-5 shadow-card flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-navy">
+                Client Question Pack ({pack.length} deduplicated open items)
+              </h2>
+              <p className="text-xs text-ink-muted mt-0.5">
+                Keep sealed links focused on up to 3 questions per wave — or copy any batch directly for WhatsApp / Email.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedPackIds(pack.filter((q) => q.wave === 1).map((q) => q.id))}
+                className="h-8 px-2.5 rounded-lg border border-line bg-canvas text-[11px] font-semibold text-navy hover:border-teal"
+              >
+                Wave 1 (Top 3)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPackIds(pack.map((q) => q.id))}
+                className="h-8 px-2.5 rounded-lg border border-line bg-canvas text-[11px] font-semibold text-navy hover:border-teal"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPackIds([])}
+                className="h-8 px-2.5 rounded-lg border border-line bg-canvas text-[11px] font-semibold text-ink-muted hover:text-navy"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 max-h-96 overflow-y-auto pr-1">
+            {(
+              [
+                ['must_answer', 'Must answer before we start'],
+                ['conflict', 'Conflicts to clarify'],
+                ['can_confirm_later', 'Details we can confirm later'],
+              ] as const
+            ).map(([groupKey, heading]) => {
+              const items = pack.filter((q) => q.group === groupKey);
+              if (items.length === 0) return null;
+              return (
+                <div key={groupKey} className="flex flex-col gap-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    {heading} ({items.length})
+                  </div>
+                  {items.map((item) => {
+                    const checked = selectedPackIds.includes(item.id);
+                    return (
+                      <label
+                        key={item.id}
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                          checked ? 'bg-teal-tint/40 border-teal' : 'bg-canvas border-line hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePackId(item.id)}
+                          className="mt-0.5 accent-teal"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                            <span className="font-mono text-[10px] font-semibold text-teal-dark">{item.code}</span>
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface border border-line text-ink-muted">
+                              Wave {item.wave}
+                            </span>
+                          </div>
+                          <div className="font-medium text-navy">{item.question}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-ink-muted">
+              <strong className="text-navy">{selectedPackIds.length}</strong> question(s) selected
+              {selectedPackIds.length > 3 && ' (copy sends all selected; sealed link uses first 3)'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={copyClientMessage}
+                disabled={selectedPackIds.length === 0}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-line bg-surface text-navy text-xs font-semibold hover:bg-canvas disabled:opacity-50"
+              >
+                {copiedPack ? <Check className="w-3.5 h-3.5 text-confirmed" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedPack ? 'Copied!' : 'Copy for WhatsApp / Email'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={creating || selectedPackIds.length === 0}
+                onClick={() => handleCreate(selectedPackIds.slice(0, 3))}
+                className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {creating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Create Sealed Link (up to 3)</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

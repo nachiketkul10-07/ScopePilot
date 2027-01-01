@@ -6,6 +6,7 @@ with `entity_type = "expectation_match_session"`.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_workspace
 from app.api.v1.frontend_adapter import (
+    _build_brief_data,
     _build_decisions_workspace,
     _project_meta,
     _resolve_project,
@@ -58,6 +60,7 @@ class AlignmentCreateIn(BaseModel):
     questions: list[AlignmentQuestionIn] | None = Field(
         default=None, max_length=MAX_ALIGNMENT_QUESTIONS
     )
+    question_ids: list[str] | None = Field(default=None, max_length=MAX_ALIGNMENT_QUESTIONS)
     expires_in_hours: int = Field(default=72, ge=1, le=24 * 30)
 
 
@@ -148,6 +151,133 @@ def _save_session(
 # ---------- Authenticated Freelancer Endpoints ----------
 
 
+_DEDUP_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "will", "should",
+    "would", "could", "can", "are", "was", "were", "what", "which", "how",
+    "who", "does", "you", "your", "our", "their", "clarify", "confirm",
+}
+
+
+def _dedupe_question_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen_norms: set[str] = set()
+    seen_tokens: list[set[str]] = []
+    for row in rows:
+        raw_q = str(row.get("question") or "").strip().lower()
+        norm_q = " ".join(re.sub(r"[^a-z0-9\s]", "", raw_q).split())
+        if not norm_q or norm_q in seen_norms:
+            continue
+        tokens = {t for t in norm_q.split() if len(t) >= 3 and t not in _DEDUP_STOPWORDS}
+        is_dup = False
+        if len(tokens) >= 3:
+            for prev in seen_tokens:
+                union = tokens | prev
+                if union and (len(tokens & prev) / len(union)) >= 0.72:
+                    is_dup = True
+                    break
+        if is_dup:
+            continue
+        seen_norms.add(norm_q)
+        if len(tokens) >= 3:
+            seen_tokens.append(tokens)
+        deduped.append(row)
+    return deduped
+
+
+def _build_question_pack(
+    db: Session,
+    owner_id: uuid.UUID,
+    project: Any,
+) -> list[dict[str, Any]]:
+    dec_ws = _build_decisions_workspace(db, owner_id, project)
+    brief = _build_brief_data(db, owner_id, project)
+    raw_rows: list[dict[str, Any]] = []
+
+    for idx, d in enumerate(dec_ws["decisions"], start=1):
+        if d.get("review_state") in {"answered", "dismissed", "not_applicable"}:
+            continue
+        raw_rows.append(
+            {
+                "id": str(d["id"]),
+                "code": str(d.get("code") or f"D-0{idx}"),
+                "group": "must_answer",
+                "question": str(d["question"]),
+                "why_it_matters": str(d.get("why_it_matters") or ""),
+                "options": [
+                    {"key": str(o.get("key") or f"opt_{i}"), "label": str(o.get("label") or "")}
+                    for i, o in enumerate(d.get("options") or [], start=1)
+                ],
+                "version": int(d.get("row_version") or 1),
+            }
+        )
+
+    for cf in brief.get("contradictions") or []:
+        raw_rows.append(
+            {
+                "id": str(cf["id"]),
+                "code": str(cf.get("code") or "C-01"),
+                "group": "conflict",
+                "question": f"Please resolve conflict: {cf['statement']}",
+                "why_it_matters": str(cf.get("note") or ""),
+                "options": [
+                    {"key": "option_a", "label": "Keep the first requirement"},
+                    {"key": "option_b", "label": "Keep the second requirement"},
+                ],
+                "version": 1,
+            }
+        )
+
+    open_qs = [
+        *(brief.get("unresolved_questions") or []),
+        *(brief.get("deferred_open_questions") or []),
+    ]
+    for q in open_qs:
+        if q.get("kind") == "decision":
+            continue
+        raw_rows.append(
+            {
+                "id": str(q["id"]),
+                "code": str(q.get("code") or "E-01"),
+                "group": "can_confirm_later",
+                "question": str(q["question"]),
+                "why_it_matters": str(q.get("why_it_matters") or ""),
+                "options": [
+                    {"key": "include_in_mvp", "label": "Include in MVP"},
+                    {"key": "defer_later", "label": "Defer to later phase"},
+                ],
+                "version": 1,
+            }
+        )
+
+    deduped = _dedupe_question_rows(raw_rows)
+    for idx, row in enumerate(deduped):
+        row["wave"] = (idx // MAX_ALIGNMENT_QUESTIONS) + 1
+    return deduped
+
+
+@router.get("/requests/{request_id}/alignment/question-pack")
+def get_alignment_question_pack(
+    request_id: str,
+    ws: WorkspaceContext = Depends(require_workspace),
+    db: Session = Depends(get_db),
+) -> Any:
+    owner_id = ws.user.id
+    try:
+        project = _resolve_project(db, owner_id, request_id)
+    except AppError as exc:
+        return _error(exc.status_code, exc.code, exc.message)
+
+    pack = _build_question_pack(db, owner_id, project)
+    counts = {
+        "total": len(pack),
+        "must_answer": sum(1 for r in pack if r["group"] == "must_answer"),
+        "conflict": sum(1 for r in pack if r["group"] == "conflict"),
+        "can_confirm_later": sum(1 for r in pack if r["group"] == "can_confirm_later"),
+        "waves": max((r["wave"] for r in pack), default=0),
+    }
+    return {"questions": pack, "counts": counts, "wave_size": MAX_ALIGNMENT_QUESTIONS}
+
+
 @router.get("/requests/{request_id}/alignment")
 def get_alignment_session(
     request_id: str,
@@ -192,6 +322,21 @@ def create_alignment_session(
                     "question": q.question.strip(),
                     "options": opts,
                     "version": 1,
+                }
+            )
+    elif payload.question_ids:
+        pack = _build_question_pack(db, owner_id, project)
+        wanted = set(payload.question_ids[:MAX_ALIGNMENT_QUESTIONS])
+        picked = [r for r in pack if r["id"] in wanted][:MAX_ALIGNMENT_QUESTIONS]
+        for r in picked:
+            opts = ensure_universal_options(r.get("options") or [])
+            questions.append(
+                {
+                    "id": str(r["id"]),
+                    "code": str(r["code"]),
+                    "question": str(r["question"]),
+                    "options": opts,
+                    "version": int(r.get("version") or 1),
                 }
             )
     else:

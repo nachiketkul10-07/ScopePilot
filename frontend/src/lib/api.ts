@@ -5,6 +5,7 @@ import type {
   DecisionsWorkspace,
   Finding,
   JobStatus,
+  QuestionPackResponse,
   RequestSummary,
   ScopeChange,
   ScopeVersion,
@@ -200,12 +201,17 @@ export const api = {
   listAudit: (requestId?: string) =>
     request<AuditEvent[]>(requestId ? `/audit?request_id=${encodeURIComponent(requestId)}` : '/audit'),
 
+  getQuestionPack: (requestId: string) =>
+    request<QuestionPackResponse>(`/requests/${requestId}/alignment/question-pack`),
   getAlignment: (requestId: string) =>
     request<{ session: AlignmentSession | null }>(`/requests/${requestId}/alignment`),
-  createAlignment: (requestId: string, expiresInHours = 72) =>
+  createAlignment: (requestId: string, expiresInHours = 72, questionIds?: string[]) =>
     request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment`, {
       method: 'POST',
-      body: JSON.stringify({ expires_in_hours: expiresInHours }),
+      body: JSON.stringify({
+        expires_in_hours: expiresInHours,
+        ...(questionIds && questionIds.length > 0 ? { question_ids: questionIds.slice(0, 3) } : {}),
+      }),
     }),
   submitFreelancerAlignment: (
     requestId: string,

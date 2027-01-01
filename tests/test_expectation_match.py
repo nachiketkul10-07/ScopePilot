@@ -178,3 +178,17 @@ def test_full_expectation_match_sealed_and_dual_approval_flow(client: TestClient
     assert res_c_ok.status_code == 200
     q1_ok = next(q for q in res_c_ok.json()["session"]["questions"] if q["id"] == q1_id)
     assert q1_ok["state"] == "agreed_by_both"
+
+
+def test_question_pack_groups_and_waves(client: TestClient) -> None:
+    req_id = client.get("/api/v1/requests").json()[0]["id"]
+    pack_resp = client.get(f"/api/v1/requests/{req_id}/alignment/question-pack")
+    assert pack_resp.status_code == 200
+    data = pack_resp.json()
+    assert data["wave_size"] == 3
+    assert data["counts"]["total"] == len(data["questions"])
+    assert data["counts"]["total"] >= 1
+    for idx, row in enumerate(data["questions"]):
+        assert row["group"] in {"must_answer", "conflict", "can_confirm_later"}
+        assert row["wave"] == (idx // 3) + 1
+
