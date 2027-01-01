@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     )
 
     # Application
+    email_mode: Literal["off", "local", "resend"] = "off"
+    email_preview_dir: str = ""
+    resend_api_key: str = Field(default="", repr=False)
+    mail_from: str = ""
+
     app_env: Literal["development", "test", "production"] = "development"
     app_name: str = "ScopePilot"
     log_level: str = "INFO"

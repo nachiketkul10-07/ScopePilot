@@ -61,6 +61,23 @@ export function DecisionWorkspacePage() {
   const [suggestingId, setSuggestingId] = useState<string | null>(null);
   const [aiDrafts, setAiDrafts] = useState<Record<string, boolean>>({});
   const [showExamples, setShowExamples] = useState<Record<string, boolean>>({});
+  const [panel, setPanel] = useState(searchParams.get('view') === 'work' ? 'work' : 'questions');
+  const [filter, setFilter] = useState('all');
+  const [topic, setTopic] = useState('All topics');
+  const [target, setTarget] = useState('');
+  function showQuestion(id:string) {
+    setPanel('questions'); setFilter('all'); setTopic('All topics'); setTarget(id);
+  }
+  useEffect(() => {
+    if (target && !loading && ws) {
+      jumpToQuestion(target);
+      setTarget('');
+    }
+  }, [target,loading,ws]);
+  useEffect(() => {
+    setFilter(searchParams.get('view') === 'open' ? 'open' : 'all'); setTopic('All topics');
+    setPanel(searchParams.get('view') === 'work' ? 'work' : 'questions');
+  }, [requestId, searchParams]);
   const [visualTab, setVisualTab] = useState<'graph' | 'roadmap'>('graph');
   const [replyOpen, setReplyOpen] = useState(false);
   const [estimateConfig, setEstimateConfig] = useState<ProjectEstimateConfig>(() =>
@@ -108,13 +125,14 @@ export function DecisionWorkspacePage() {
   }, [requestId]);
 
   useEffect(() => {
+    setWs(null);
     void loadWorkspace();
     return () => { loadSequence.current += 1; };
   }, [loadWorkspace]);
 
   useEffect(() => {
     if (!loading && ws && requestedQuestion) {
-      jumpToQuestion(requestedQuestion);
+      showQuestion(requestedQuestion);
     }
   }, [loading, ws, requestedQuestion]);
 
@@ -172,6 +190,21 @@ export function DecisionWorkspacePage() {
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to see what to ask the client.</div>;
   }
 
+  function category(dec:Decision) {
+    const q = dec.question.toLowerCase();
+    if (/payment|price|cost|budget|fee|refund/.test(q)) return 'Money';
+    if (/delivery|schedule|time|date|deadline|slot|booking/.test(q)) return 'Timing & delivery';
+    if (/login|account|role|permission|user data/.test(q)) return 'Access';
+    if (/catalog|product|inventory|content|stock|listing/.test(q)) return 'Content & products';
+    return 'Other details';
+  }
+  const blocking = (d:Decision) => d.review_state === 'open' && ws?.dependencies.some(dep =>
+    dep.decision_id === d.id && dep.blocks_when_open && dep.basis !== 'ai');
+  const questions = ws?.decisions ?? [];
+  const topics = ['All topics', ...new Set(questions.map(category))];
+  const shown = questions.filter(d => (topic === topics[0] || category(d) === topic) &&
+    (filter === 'all' || filter === d.review_state || (filter === 'blocking' && blocking(d))))
+    .sort((a,b) => Number(!!blocking(b))-Number(!!blocking(a)));
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -210,6 +243,13 @@ export function DecisionWorkspacePage() {
         <SkeletonList rows={4} />
       ) : (
         <>
+          <div className="bg-surface border border-line rounded-xl p-1.5 flex flex-wrap items-center gap-1">
+            {[['questions','Questions'],['work','Work readiness'],['graph','Graph & roadmap']].map(([id,label]) =>
+              <button key={id} className="sp-tab" aria-pressed={id===panel} onClick={() => setPanel(id)}>{label}</button>)}
+            <Link className="ml-auto px-3 text-xs text-teal-dark font-semibold py-2" to="/app/align">Check client agreement →</Link>
+          </div>
+          <details className="text-xs text-ink-muted space-y-3">
+            <summary className="cursor-pointer font-semibold">How these questions were chosen</summary>
           {!ws.pack_supported && (
             <div className="rounded-xl border border-unclear-border bg-unclear-bg p-4 text-xs text-unclear-text flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -234,6 +274,7 @@ export function DecisionWorkspacePage() {
             </div>
           )}
 
+          </details>
           <div className="bg-surface border border-line rounded-xl p-4 shadow-card flex flex-wrap items-center justify-between gap-4 text-xs">
             <span className="font-semibold text-navy">
               {ws.decisions.filter((decision) => decision.review_state === 'open').length} unanswered questions
@@ -246,6 +287,7 @@ export function DecisionWorkspacePage() {
             </div>
           </div>
 
+          {panel === 'work' && <>
           {/* Live Effort, Budget & Timeline Estimate Bar */}
           {(() => {
             const summary = summarizeDeliverables(ws.deliverables, estimateConfig);
@@ -317,7 +359,8 @@ export function DecisionWorkspacePage() {
             </div>
           )}
 
-          {/* Dependency Graph / Sprint Roadmap Switcher */}
+          </>}
+          {panel === 'graph' &&
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
               <div className="inline-flex items-center rounded-xl border border-line bg-surface p-1 shadow-card">
@@ -351,30 +394,40 @@ export function DecisionWorkspacePage() {
             {visualTab === 'graph' ? (
               <DependencyFlowGraph
                 ws={ws}
-                onSelectDecision={jumpToQuestion}
+                onSelectDecision={showQuestion}
               />
             ) : (
               <SprintRoadmapView
                 ws={ws}
                 estimateConfig={estimateConfig}
-                onSelectDecision={jumpToQuestion}
+                onSelectDecision={showQuestion}
               />
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Decisions List */}
-            <div className="lg:col-span-6 flex flex-col gap-4">
-              <div>
-                <h2 className="text-base font-semibold text-navy">Questions for the client</h2>
-                <p className="text-xs text-ink-muted mt-1">Record the working answer. You can change it after client review.</p>
-              </div>
-              {ws.decisions.length === 0 && (
+          }
+          {panel === 'questions' &&
+            <div className="grid lg:grid-cols-[210px_minmax(0,1fr)] gap-5 items-start">
+              <aside className="flex lg:flex-col flex-wrap gap-1 bg-surface border border-line rounded-2xl p-3 lg:sticky lg:top-20">
+                <h2 className="text-xs font-bold text-ink-muted uppercase tracking-widest p-3">Questions</h2>
+                {[['all','All'],['blocking','Holding up work'],['open','Unanswered'],['answered','Answered']].map(([id,label]) =>
+                  <button className="sp-tab flex gap-2 items-center justify-between" key={id} aria-pressed={filter===id}
+                    onClick={() => {setFilter(id);setTopic(topics[0]);}}>{label}
+                    <span>{questions.filter(d => id==='all'||(id==='blocking' ? blocking(d) : d.review_state===id)).length}</span></button>)}
+              </aside>
+              <div className="flex flex-col gap-4 min-w-0">
+                <div className="flex gap-3 items-center justify-between flex-wrap">
+                  <h2 className="font-bold text-navy">Client questions ({shown.length})</h2>
+                  <select className="rounded-lg bg-surface border border-line px-3 py-2 text-navy text-xs" aria-label="Question topic" value={topic} onChange={e => setTopic(e.target.value)}>
+                    {topics.map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+              {shown.length === 0 && (
                 <p className="rounded-xl border border-line bg-surface p-4 text-sm text-ink-muted">
-                  No questions to review yet.
+                  No questions match this view. Select All to see every question.
                 </p>
               )}
-              {ws.decisions.map((dec) => (
+              {shown.map((dec) => (
                 <div
                   key={dec.id}
                   id={`priority-decision-${dec.id}`}
@@ -406,6 +459,8 @@ export function DecisionWorkspacePage() {
                   </div>
 
                   <h3 className="text-base font-bold text-navy">{dec.question}</h3>
+                  {blocking(dec) && <p className="text-missing-text text-xs font-medium mt-2">Answer this to unblock work.</p>}
+                  <details className="mt-3"><summary className="text-xs font-semibold text-teal-dark cursor-pointer">Why this matters &amp; source</summary>
                   <p className="text-xs text-ink-muted mt-1 leading-relaxed">{dec.why_it_matters}</p>
                   {!!dec.clarification_details?.length && (
                     <div className="mt-3 rounded-lg border border-line bg-canvas p-3 text-xs text-navy">
@@ -435,6 +490,7 @@ export function DecisionWorkspacePage() {
                     </div>
                   )}
 
+                  </details>
                   {dec.affected_deliverables.length > 0 && (
                     <div className="mt-2.5 text-[11px] text-navy">
                       <span className="font-semibold text-ink-muted">Work affected </span>
@@ -551,7 +607,8 @@ export function DecisionWorkspacePage() {
               ))}
             </div>
 
-            {/* Deliverable Readiness Panels */}
+          </div>}
+          {panel === 'work' &&
             <div className="lg:col-span-6 flex flex-col gap-4">
               <h2 className="text-base font-semibold text-navy">What can I build?</h2>
 
@@ -661,7 +718,7 @@ export function DecisionWorkspacePage() {
                             {dl.answers_to_review.map((answer) => (
                               <li key={answer.id}>
                                 <button type="button" className="text-teal-dark underline mr-1"
-                                  onClick={() => jumpToQuestion(answer.id)}>
+                                  onClick={() => showQuestion(answer.id)}>
                                   {answer.code}
                                 </button>
                                 {answer.answer}
@@ -680,8 +737,7 @@ export function DecisionWorkspacePage() {
                   </div>
                 </div>
               )}
-            </div>
-          </div>
+            </div>}
         </>
       )}
 

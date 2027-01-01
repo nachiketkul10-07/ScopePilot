@@ -12,6 +12,7 @@ export interface TokenResponse {
 
 export interface RequestCounts {
   findings_total: number;
+  reviewed?: number;
   confirmed: number;
   unclear: number;
   missing: number;

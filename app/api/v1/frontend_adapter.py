@@ -1306,6 +1306,7 @@ def _summary(
         "latest_version_number": latest_version_number,
         "counts": {
             "findings_total": len(findings),
+            "reviewed": sum(f["review_state"] != "suggested" for f in findings),
             "confirmed": confirmed,
             "unclear": unclear,
             "missing": missing,

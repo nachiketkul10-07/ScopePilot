@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { AuthPage } from './pages/AuthPage';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
@@ -5,20 +6,23 @@ import { CustomCursor } from './components/CustomCursor';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 import { LandingPage } from './pages/LandingPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { NewAnalysisPage } from './pages/NewAnalysisPage';
-import { EvidenceReviewPage } from './pages/EvidenceReviewPage';
-import { DecisionWorkspacePage } from './pages/DecisionWorkspacePage';
-import { ProjectBriefPage } from './pages/ProjectBriefPage';
-import { ScopeComparisonPage } from './pages/ScopeComparisonPage';
-import { VersionHistoryPage } from './pages/VersionHistoryPage';
-import { AlignmentPage } from './pages/AlignmentPage';
 import { ClientAlignPage } from './pages/ClientAlignPage';
+
+const NewAnalysisPage = lazy(() => import('./pages/NewAnalysisPage').then(m => ({default:m.NewAnalysisPage})));
+const EvidenceReviewPage = lazy(() => import('./pages/EvidenceReviewPage').then(m => ({default:m.EvidenceReviewPage})));
+const DecisionWorkspacePage = lazy(() => import('./pages/DecisionWorkspacePage').then(m => ({default:m.DecisionWorkspacePage})));
+const ProjectBriefPage = lazy(() => import('./pages/ProjectBriefPage').then(m => ({default:m.ProjectBriefPage})));
+const ScopeComparisonPage = lazy(() => import('./pages/ScopeComparisonPage').then(m => ({default:m.ScopeComparisonPage})));
+const VersionHistoryPage = lazy(() => import('./pages/VersionHistoryPage').then(m => ({default:m.VersionHistoryPage})));
+const AlignmentPage = lazy(() => import('./pages/AlignmentPage').then(m => ({default:m.AlignmentPage})));
 
 function WorkspaceLayout() {
   return (
     <WorkspaceProvider>
       <AppShell>
-        <Outlet />
+        <Suspense fallback={<p role="status" className="text-sm text-ink-muted">Opening project…</p>}>
+          <Outlet />
+        </Suspense>
       </AppShell>
     </WorkspaceProvider>
   );
@@ -27,10 +31,10 @@ function WorkspaceLayout() {
 export function App() {
   return (
     <BrowserRouter>
-      <CustomCursor />
+      <Routes><Route path="/" element={<CustomCursor />} /><Route path="*" element={null} /></Routes>
       <Routes>
         <Route path="/login" element={<AuthPage />} />
-        <Route path="/register" element={<AuthPage register />} />
+        <Route path="/register" element={<AuthPage key="register" register />} />
         <Route path="/align/:token" element={<ClientAlignPage />} />
         <Route path="/" element={<LandingPage />} />
 

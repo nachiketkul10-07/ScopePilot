@@ -26,6 +26,10 @@ import { GuidedDemoPanel } from './GuidedDemoPanel';
 import { DecisionProgress } from './DecisionProgress';
 import { useWorkspace } from '../context/WorkspaceContext';
 
+import { Sun, Moon } from 'lucide-react';
+import { Progress } from './Progress';
+import '../workspace.css';
+
 const NAV_GROUPS = [
   {
     label: 'Workflow',
@@ -37,7 +41,7 @@ const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Governance',
+    label: 'Brief & changes',
     items: [
       { to: '/app/brief', label: 'Project Brief', icon: FileCheck2, step: '05' },
       { to: '/app/compare', label: 'Scope Comparison', icon: GitCompare, step: '06' },
@@ -65,6 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     dismissToast,
   } = useWorkspace();
   const location = useLocation();
+  const [dark, setDark] = useState(() => localStorage.getItem('scopepilot_theme') === 'dark');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -106,6 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       pushToast('error', error instanceof Error ? error.message : 'Unable to sign out.');
       return;
     }
+    if (user) sessionStorage.removeItem('scopepilot_draft_'+user.id);
     setStoredToken(null);
     localStorage.removeItem('scopepilot_user');
     localStorage.removeItem('scopepilot_active_request');
@@ -117,10 +123,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const stageDone: Record<string, boolean> = {
     '/app/overview': Boolean(activeRequest),
     '/app/new': Boolean(activeRequest && counts && counts.findings_total > 0),
-    '/app/evidence': Boolean(counts && counts.confirmed > 0),
-    '/app/decisions': Boolean(counts && counts.decisions_total > 0 && counts.open_decisions === 0),
+    '/app/evidence': Boolean(counts && counts.findings_total > 0 && counts.reviewed === counts.findings_total),
+    '/app/decisions': Boolean(!pending && counts && counts.decisions_total > 0 && counts.open_decisions === 0),
     '/app/brief': Boolean(activeRequest?.latest_version_number && activeRequest.latest_version_number >= 1),
-    '/app/compare': Boolean(counts && counts.scope_changes > 0),
+    '/app/compare': Boolean(counts && counts.scope_changes > 0 && !counts.pending_changes),
     '/app/versions': Boolean(activeRequest?.latest_version_number && activeRequest.latest_version_number >= 2),
   };
 
@@ -408,7 +414,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen flex bg-canvas">
+    <div className="sp-space min-h-screen flex bg-canvas" data-dark={dark}>
       {/* Desktop Animated Collapsible Sidebar */}
       <motion.aside
         animate={{ width: collapsed ? 78 : 272 }}
@@ -470,10 +476,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <Link to="/login" className="text-xs font-semibold text-teal-dark">Sign in</Link>
-            <button onClick={logout} className="text-xs font-semibold text-navy">Sign out</button>
+            {isDemoUser || !user ? <Link to="/login" className="text-xs font-semibold text-teal-dark">Sign in</Link>
+              : <button onClick={logout} className="text-xs font-semibold text-navy">Sign out</button>}
+            <button className="w-9 h-9 rounded-lg border border-line text-navy grid place-items-center hover:bg-canvas"
+              aria-label={dark ? 'Use light mode' : 'Use dark mode'} onClick={() => {
+                localStorage.setItem('scopepilot_theme', dark ? 'light' : 'dark');
+                setDark(!dark);
+              }}>{dark ? <Sun size={16}/> : <Moon size={16}/>}</button>
             {/* Functional filter search */}
-            <div className="relative hidden md:block">
+            {currentNav?.to === '/app/evidence' && <div className="relative hidden md:block">
               <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
@@ -483,7 +494,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 aria-label="Filter findings and items"
                 className="h-9 w-52 pl-8 pr-3 rounded-lg border border-line bg-canvas text-xs text-navy placeholder:text-muted focus:bg-white focus:border-teal transition-colors"
               />
-            </div>
+            </div>}
 
             {/* Real audit notifications popover */}
             <div className="relative">
@@ -561,6 +572,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Body with crisp 180ms route transition */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+          {activeRequest && ['/app/evidence','/app/decisions','/app/brief','/app/compare'].includes(location.pathname) &&
+            <Progress project={activeRequest} current={location.pathname}/>}
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 6 }}

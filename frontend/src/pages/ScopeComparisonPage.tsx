@@ -51,6 +51,8 @@ function renderHighlightedFollowup(message: string, quote?: string, start?: numb
 export function ScopeComparisonPage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
   const [versions, setVersions] = useState<ScopeVersion[]>([]);
+  const [verdictFilter, setVerdictFilter] = useState('all');
+  useEffect(() => setVerdictFilter('all'), [activeRequest?.id]);
   const [changes, setChanges] = useState<ScopeChange[]>([]);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -177,9 +179,9 @@ export function ScopeComparisonPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-navy tracking-tight">Scope Impact Simulator</h1>
+          <h1 className="text-2xl font-bold text-navy tracking-tight">Scope comparison</h1>
           <p className="text-sm text-ink-muted mt-0.5">
-            Compare follow-up client requests against the approved baseline. Inspect affected deliverables, dependencies, and record manual impact notes — baselines never change silently.
+            Paste a follow-up to see what changed, what work it affects and how much time or cost it adds. You decide which changes to apply.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -208,9 +210,9 @@ export function ScopeComparisonPage() {
       ) : !latestBaseline ? (
         <div className="bg-surface border border-line rounded-2xl p-8 text-center max-w-xl mx-auto">
           <Layers className="w-8 h-8 text-teal mx-auto mb-3" />
-          <h2 className="text-lg font-bold text-navy">Approve a Baseline First</h2>
+          <h2 className="text-lg font-bold text-navy">Approve a project brief first</h2>
           <p className="text-sm text-ink-muted mt-1 mb-5">
-            Scope comparison requires an approved baseline snapshot so changes can be accurately tracked without overwriting prior agreements.
+            Once a brief is approved, you can compare new requests with it. The original version stays available in Version History.
           </p>
           <Link
             to="/app/brief"
@@ -294,14 +296,21 @@ export function ScopeComparisonPage() {
             );
           })()}
 
+          {changes.length > 0 && <div className="flex flex-wrap gap-1 items-center bg-surface rounded-xl border border-line p-2">
+            {['all','proposed','accepted','deferred','rejected'].map(status =>
+              <button key={status} className="sp-tab capitalize" aria-pressed={status === verdictFilter}
+                onClick={() => setVerdictFilter(status)}>{status === 'proposed' ? 'To review' : status}
+                {' · '}{changes.filter(c => status === 'all' || c.verdict === status).length}</button>)}
+          </div>}
           {/* Diff Cards */}
           <div className="flex flex-col gap-4">
             {changes.length === 0 ? (
               <div className="bg-surface border border-line rounded-xl p-8 text-center text-sm text-ink-muted">
                 No follow-up messages compared yet. Paste a client message above to inspect proposed changes.
               </div>
-            ) : (
-              changes.map((ch) => {
+            ) : verdictFilter !== 'all' && !changes.some(c => c.verdict === verdictFilter) ?
+              <p className="text-sm text-ink-muted p-4">No changes match this filter.</p> : (
+              changes.filter(ch => verdictFilter === 'all' || ch.verdict === verdictFilter).map((ch) => {
                 const affDels = ch.evidence?.affected_deliverables || [];
                 const affDeps = ch.evidence?.affected_dependencies || [];
                 const hasQuote = Boolean(ch.evidence?.quote);

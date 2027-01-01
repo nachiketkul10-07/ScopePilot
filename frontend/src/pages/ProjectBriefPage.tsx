@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -42,6 +42,7 @@ function computeCriterionStatus(ac: AcceptanceCriterion): 'confirmed' | 'to_be_c
 export function ProjectBriefPage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
   const [brief, setBrief] = useState<BriefData | null>(null);
+  const [preview, setPreview] = useState(false);
   const [objective, setObjective] = useState('');
   const [constraintsText, setConstraintsText] = useState('');
   const [assumptionsText, setAssumptionsText] = useState('');
@@ -82,12 +83,15 @@ export function ProjectBriefPage() {
     });
   };
 
+  const loadId = useRef(0);
   const loadBrief = useCallback(async () => {
     if (!activeRequest) return;
+    const sequence = ++loadId.current;
     setLoading(true);
     setError(null);
     try {
       const data = await api.getBrief(activeRequest.id);
+      if (loadId.current !== sequence) return;
       setBrief(data);
       setObjective(data.objective ?? '');
       setConstraintsText((data.scope_constraints ?? []).join('\n'));
@@ -100,14 +104,18 @@ export function ProjectBriefPage() {
       );
       setTitle(`Scope Baseline v${(data.latest_version_number || 0) + 1}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load brief.');
+      if (loadId.current === sequence) setError(err instanceof Error ? err.message : 'Failed to load brief.');
     } finally {
-      setLoading(false);
+      if (loadId.current === sequence) setLoading(false);
     }
-  }, [activeRequest]);
+  }, [activeRequest?.id, activeRequest?.latest_version_number]);
 
   useEffect(() => {
-    loadBrief();
+    setBrief(null);
+    setPreview(false);
+    setConfirmOpen(false);
+    void loadBrief();
+    return () => {loadId.current++;};
   }, [loadBrief]);
 
   const updateCriterion = (idx: number, field: 'given_text' | 'when_text' | 'then_text', value: string) => {
@@ -165,7 +173,6 @@ export function ProjectBriefPage() {
       });
       setConfirmOpen(false);
       await refreshWorkspace(activeRequest.id);
-      await loadBrief();
       pushToast('success', `Approved immutable Baseline v${ver.number}!`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Approval failed.');
@@ -243,12 +250,13 @@ export function ProjectBriefPage() {
     return <div className="p-10 text-center text-sm text-ink-muted">Select a project to view its brief.</div>;
   }
 
+  const answers = brief?.decisions.filter(d => d.review_state === 'answered' && d.answer_label) ?? [];
   const deferredQuestions = brief?.deferred_open_questions || [];
   const questionCap = brief?.client_question_cap || 3;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className={preview ? 'no-print flex flex-wrap items-center justify-between gap-3' : 'flex flex-wrap items-center justify-between gap-3'}>
         <div>
           <div className="flex items-center gap-2 mb-1">
             <h1 className="text-2xl font-bold text-navy tracking-tight">Project Brief</h1>
@@ -257,11 +265,15 @@ export function ProjectBriefPage() {
             )}
           </div>
           <p className="text-sm text-ink-muted">
-            Review and edit the generated objective, constraints, assumptions, and acceptance criteria before approval.
+            {preview ? 'Preview of the current draft. Your edits are still available.' : 'Edit the draft and check the open questions before you approve it.'}
           </p>
         </div>
 
-        <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <button type="button" disabled={loading || !brief} onClick={() => setPreview(!preview)}
+            className="h-9 px-4 rounded-lg border border-teal-border bg-teal-tint text-teal-dark text-xs font-semibold">
+            {preview ? 'Back to editing' : 'Client preview'}
+          </button>
           <button
             type="button"
             onClick={handleCopyMarkdown}
@@ -305,8 +317,32 @@ export function ProjectBriefPage() {
         <div className="rounded-xl border border-missing-border bg-missing-bg p-4 text-xs text-missing-text">{error}</div>
       )}
 
-      {loading || !brief ? (
-        <SkeletonList rows={4} />
+      {error && !brief ? <button type="button" className="sp-tab self-start" onClick={() => loadBrief()}>Retry loading brief</button> :
+      loading || !brief ? (
+        <div role="status" className="space-y-4"><p className="text-sm text-ink-muted">Preparing your draft from reviewed requirements and saved answers…</p><SkeletonList rows={4} /></div>
+      ) : preview ? (
+        <article className="sp-paper bg-surface border border-line shadow-card rounded-2xl text-sm text-navy leading-relaxed">
+          <div className="flex justify-between text-xs font-semibold text-teal-dark uppercase tracking-wider"><span>ScopePilot · Project brief</span><span>Draft for review</span></div>
+          <h2 className="text-3xl font-bold tracking-tight mt-6">{brief.project_title}</h2>
+          <p className="text-ink-muted mt-2">Prepared for {brief.client_name}</p>
+          <h3>Objective</h3><p>{objective.trim() || 'To be confirmed'}</p>
+          <h3>Confirmed requirements</h3>
+          {!brief.confirmed_requirements.length && <p>None confirmed yet.</p>}
+          {brief.confirmed_requirements.map(r => <p key={r.code}><strong>{r.code}</strong> · {r.raw_statement}</p>)}
+          {!!answers.length && <><h3>Current answers</h3>
+            {answers.map(d => <p key={d.code}><strong>{d.question}</strong><br/>{d.answer_label || 'To be confirmed'}</p>)}</>}
+          {!!brief.deliverables.length && <><h3>Work items</h3>
+            {brief.deliverables.map((d,i) => <p key={i}>{d.name} · {d.readiness === 'safe' ? 'Ready for now' : d.readiness === 'on_hold' ? 'On hold' : 'Needs review'}</p>)}</>}
+          <h3>Constraints</h3><p>{constraintsText.trim() || 'None recorded'}</p>
+          <h3>Assumptions to check</h3><p>{assumptionsText.trim() || 'None recorded'}</p>
+          {!!criteria.length && <><h3>How we’ll check the result</h3>
+          {criteria.map((ac,i) => <p key={i}><strong>Given</strong> {ac.given_text.trim() || 'To be confirmed'}<br/>
+            <strong>When</strong> {ac.when_text.trim() || 'To be confirmed'}<br/><strong>Then</strong> {ac.then_text.trim() || 'To be confirmed'}</p>)}</>}
+          {!!brief.contradictions?.length && <p className="text-missing-text">{brief.contradictions.length} conflict(s) require review before approval.</p>}
+          {!!brief.unresolved_questions.length && <><h3>Questions for you</h3>
+            {brief.unresolved_questions.map((q,i) => <p key={q.code}>{i+1}. {q.question}</p>)}</>}
+          {!!deferredQuestions.length && <p>{deferredQuestions.length} other open items will need a later review.</p>}
+        </article>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main editable brief sheet */}

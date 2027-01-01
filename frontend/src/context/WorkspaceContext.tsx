@@ -52,7 +52,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [demoPanelOpen, setDemoPanelOpen] = useState(true);
+  const [demoPanelOpen, setDemoPanelOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const refreshSequence = useRef(0);
   const initialEvidence = useRef<{ id: string; rows: Finding[] } | null>(null);
@@ -137,6 +137,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const selectRequest = useCallback((id: string) => {
+    setSearchQuery('');
     setActiveRequestId(id);
     localStorage.setItem(ACTIVE_REQ_KEY, id);
   }, []);

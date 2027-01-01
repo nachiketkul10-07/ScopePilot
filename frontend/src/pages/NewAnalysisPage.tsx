@@ -5,28 +5,51 @@ import { api } from '../lib/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { FileVoiceToolbar } from '../features/ingestion/FileVoiceToolbar';
 
-const CAKE_DEMO_MSG =
-  'I need a website where customers can order cakes and pay online. Keep it simple, and I want it before the festival season.';
+const samples = [
+  ['Online store','Festival ordering site','Hearth & Crumb Bakery','I need a website where customers can order cakes and pay online. Keep it simple, and I want it before the festival season.'],
+  ['Booking','Wash reservations','Clear Water','We need a website where customers can book a car wash, choose a time slot and pay when they arrive.'],
+  ['Portfolio','Studio portfolio','Studio North','We need a portfolio site for our design studio with project galleries and an enquiry form. We want to launch before our next exhibition.'],
+];
+function detectProfile(message:string) {
+  if (/\b(book(ing)?s?|reservations?|appointments?|schedule|time slots?)\b/i.test(message)) return 'booking';
+  if (/\b(order(s|ing)?|cart|checkout|sales?|sell(ing)?|buy|products?|shop|store|e-commerce)\b/i.test(message)) return 'ecommerce';
+  return 'general';
+}
 
 export function NewAnalysisPage() {
+  const {user} = useWorkspace();
+  return user ? <AnalysisForm key={user.id} storageKey={'scopepilot_draft_'+user.id}/> : null;
+}
+
+function AnalysisForm({storageKey}:{storageKey:string}) {
   const navigate = useNavigate();
   const { refreshWorkspace, openAnalysis, pushToast } = useWorkspace();
-
-  const [title, setTitle] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [profile, setProfile] = useState<'ecommerce' | 'general' | 'booking'>('ecommerce');
-  const [text, setText] = useState('');
+  const [draft] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem(storageKey) || '{}'); } catch {return {};}
+  });
+  const [title, setTitle] = useState<string>(draft.title || '');
+  const [clientName, setClientName] = useState<string>(draft.clientName || '');
+  const [profile, setProfile] = useState<string>(draft.profile || 'auto');
+  const [text, setText] = useState<string>(draft.text || '');
+  const [saved, setSaved] = useState(false);
+  const detected = detectProfile(text);
+  React.useEffect(() => {
+    try {
+      if (text || title || clientName) sessionStorage.setItem(storageKey, JSON.stringify({text,title,clientName,profile}));
+      else sessionStorage.removeItem(storageKey);
+      setSaved(true);
+    } catch {setSaved(false);}
+  }, [storageKey,text,title,clientName,profile]);
   const [submitting, setSubmitting] = useState(false);
   const [progressStep, setProgressStep] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const fillDemo = () => {
-    setTitle('Hearth & Crumb Bakery — Festival Ordering Site');
-    setClientName('Hearth & Crumb Bakery');
-    setProfile('ecommerce');
-    setText(CAKE_DEMO_MSG);
+  function fillDemo(index:number) {
+    if ((text || title || clientName) && !window.confirm('Replace the current draft with this example?')) return;
+    const [,name,client,message] = samples[index];
+    setTitle(name); setClientName(client); setProfile('auto'); setText(message);
     setError(null);
-  };
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,7 +67,7 @@ export function NewAnalysisPage() {
         title: title.trim() || undefined,
         client_name: clientName.trim() || 'Client',
         text,
-        profile,
+        profile: profile === 'auto' ? detected : profile,
       });
 
       setProgressStep('Finding requirements and checking for missing details…');
@@ -61,6 +84,7 @@ export function NewAnalysisPage() {
         setProgressStep('Opening Evidence Review…');
         await refreshWorkspace(created.id);
       }
+      try {sessionStorage.removeItem(storageKey);} catch { /* Storage disabled */ }
       pushToast('success', 'Your findings are ready to review.');
       navigate('/app/evidence');
     } catch (err) {
@@ -76,9 +100,9 @@ export function NewAnalysisPage() {
   return (
     <div className="max-w-3xl mx-auto flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-bold text-navy tracking-tight">New Client Request Analysis</h1>
+        <h1 className="text-2xl font-bold text-navy tracking-tight">New analysis</h1>
         <p className="text-sm text-ink-muted mt-1">
-          Paste the raw message exactly as the client sent it. ScopePilot preserves the original verbatim and verifies every extracted quote.
+          Paste the client’s own words or import a file. You’ll review the findings before anything is approved.
         </p>
       </div>
 
@@ -88,7 +112,7 @@ export function NewAnalysisPage() {
       >
         {/* Subtle scan-line animation while analysing */}
         {submitting && (
-          <div className="absolute inset-0 bg-white/80 backdrop-blur-[1px] z-20 flex flex-col items-center justify-center p-6 text-center">
+          <div role="status" className="absolute inset-0 bg-white/80 backdrop-blur-[1px] z-20 flex flex-col items-center justify-center p-6 text-center">
             <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-teal/20 to-transparent animate-scan-line pointer-events-none" />
             <Loader2 className="w-8 h-8 text-teal animate-spin mb-3" />
             <div className="text-sm font-semibold text-navy">{progressStep || 'Analysing request...'}</div>
@@ -106,7 +130,7 @@ export function NewAnalysisPage() {
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Cake Ordering Website"
+              placeholder="e.g. Online reservations"
               className="w-full h-10 px-3 rounded-lg border border-line bg-canvas text-sm text-navy focus:bg-white focus:border-teal transition-colors"
             />
           </div>
@@ -119,7 +143,7 @@ export function NewAnalysisPage() {
               type="text"
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
-              placeholder="e.g. Hearth & Crumb Bakery"
+              placeholder="e.g. Studio North"
               className="w-full h-10 px-3 rounded-lg border border-line bg-canvas text-sm text-navy focus:bg-white focus:border-teal transition-colors"
             />
           </div>
@@ -127,17 +151,18 @@ export function NewAnalysisPage() {
 
         <div>
           <label htmlFor="req-profile" className="block text-xs font-semibold text-navy mb-1.5">
-            Project Domain Profile
+            Website type
           </label>
           <select
             id="req-profile"
             value={profile}
-            onChange={(e) => setProfile(e.target.value as 'ecommerce' | 'general' | 'booking')}
+            onChange={(e) => setProfile(e.target.value)}
             className="w-full h-10 px-3 rounded-lg border border-line bg-canvas text-sm text-navy focus:bg-white focus:border-teal transition-colors"
           >
-            <option value="ecommerce">E-commerce / Cake Ordering (full Decision Dependency pack)</option>
-            <option value="general">General Website (core extraction &amp; manual decisions)</option>
-            <option value="booking">Booking / Scheduling (core extraction &amp; manual decisions)</option>
+            <option value="auto">Suggest from message{ text.trim() ? ' · '+({general:'General website',booking:'Bookings',ecommerce:'Online store'})[detected] : ''}</option>
+            <option value="ecommerce">Online store</option>
+            <option value="general">General website</option>
+            <option value="booking">Bookings and appointments</option>
           </select>
         </div>
 
@@ -146,14 +171,11 @@ export function NewAnalysisPage() {
             <label htmlFor="req-text" className="text-xs font-semibold text-navy">
               Original Client Message <span className="text-missing">*</span>
             </label>
-            <button
-              type="button"
-              onClick={fillDemo}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-dark hover:text-navy transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Use cake-order sample</span>
-            </button>
+            <select aria-label="Try an example" className="text-xs text-teal-dark font-semibold bg-transparent" value=""
+              onChange={e => fillDemo(Number(e.target.value))} disabled={submitting}>
+              <option value="" disabled>Try an example</option>
+              {samples.map(([label],index) => <option key={label} value={index}>{label}</option>)}
+            </select>
           </div>
           <div className="mb-2.5">
             <FileVoiceToolbar
@@ -178,13 +200,13 @@ export function NewAnalysisPage() {
             onChange={(e) => setText(e.target.value)}
             rows={6}
             maxLength={20000}
-            placeholder={CAKE_DEMO_MSG}
+            placeholder="We need a site where customers can book an appointment, choose a time and…" readOnly={submitting}
             className="w-full p-3.5 rounded-xl border border-line bg-canvas font-serif text-base leading-relaxed text-navy placeholder:text-muted focus:bg-white focus:border-teal transition-colors"
           />
           <div className="flex items-center justify-between mt-1.5 text-[11px] text-ink-muted">
             <span className="inline-flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-teal" />
-              Stored verbatim with SHA-256 hash (plain text, never rendered as HTML)
+              {saved && (text || title || clientName) ? 'Draft saved in this tab' : 'The original message stays unchanged.'}
             </span>
             <span className="font-mono">{text.length.toLocaleString()} / 20,000</span>
           </div>
@@ -196,13 +218,17 @@ export function NewAnalysisPage() {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-3 pt-2 border-t border-line">
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-line">
+          {(title || clientName || text) && <button type="button" disabled={submitting} className="text-xs text-teal-dark mr-auto" onClick={() => {
+            if (!window.confirm('Clear the current unsent draft?')) return;
+            setTitle(''); setClientName(''); setText(''); setProfile('auto'); setError(null);
+          }}>Clear draft</button>}
           <button
             type="button"
             onClick={() => navigate('/app/overview')}
             className="h-10 px-4 rounded-lg border border-line text-sm font-semibold text-navy hover:bg-canvas transition-colors"
           >
-            Cancel
+            Back
           </button>
           <button
             type="submit"

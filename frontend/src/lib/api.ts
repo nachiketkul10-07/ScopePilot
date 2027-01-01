@@ -87,7 +87,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  register: (payload: { name: string; email: string; password: string }) =>
+  emailSettings: () => request<{enabled:boolean; preview:boolean}>('/auth/email-settings'),
+  emailCode: (email:string, purpose:'register'|'reset') =>
+    request<void>('/auth/email-code', { method:'POST', body: JSON.stringify({email,purpose}) }),
+  resetPassword: (email:string, code:string, password:string) =>
+    request<void>('/auth/reset-password', { method:'POST', body: JSON.stringify({email,code,password}) }),
+  register: (payload: { code?: string; name: string; email: string; password: string }) =>
     request<TokenResponse>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),

@@ -21,12 +21,13 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { computeCoverageHeatmap } from '../features/heatmap/coverageHeatmap';
 import { CoverageHeatmapPanel } from '../features/heatmap/CoverageHeatmapPanel';
 
-type FilterTab = 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
+type FilterTab = 'pending' | 'all' | 'confirmed' | 'unclear' | 'missing' | 'contradiction';
 
 export function EvidenceReviewPage() {
-  const { activeRequest, refreshProject, takeFindings, searchQuery, pushToast } = useWorkspace();
+  const { activeRequest, refreshProject, takeFindings, searchQuery, setSearchQuery, pushToast } = useWorkspace();
   const [searchParams] = useSearchParams();
   const highlightCode = searchParams.get('highlight');
+  useEffect(() => { if (highlightCode) setSearchQuery(''); }, [highlightCode, setSearchQuery]);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [findings, setFindings] = useState<Finding[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
@@ -125,7 +126,8 @@ export function EvidenceReviewPage() {
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return findings.filter((f) => {
-      if (filter === 'confirmed' && f.status !== 'confirmed' && f.review_state !== 'confirmed') return false;
+      if (filter === 'pending' && f.review_state !== 'suggested') return false;
+      if (filter === 'confirmed' && f.status !== 'confirmed') return false;
       if (filter === 'unclear' && f.status !== 'unclear') return false;
       if (filter === 'missing' && f.status !== 'missing') return false;
       if (filter === 'contradiction' && !f.contradiction) return false;
@@ -136,6 +138,10 @@ export function EvidenceReviewPage() {
       return true;
     });
   }, [findings, filter, searchQuery]);
+
+  useEffect(() => {
+    if (!filtered.some(f => f.id === selectedId)) setSelectedId(filtered[0]?.id ?? null);
+  }, [filtered, selectedId]);
 
   const handleReviewAction = async (
     finding: Finding,
@@ -220,10 +226,10 @@ export function EvidenceReviewPage() {
           setSelectedId(prev.id);
           cardRefs.current[prev.id]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
-      } else if (key === 'c' && selectedFinding && selectedFinding.review_state !== 'confirmed' && !busyId) {
+      } else if (idx >= 0 && key === 'c' && selectedFinding && selectedFinding.review_state !== 'confirmed' && !busyId) {
         e.preventDefault();
         handleReviewAction(selectedFinding, 'confirm');
-      } else if (key === 'r' && selectedFinding && selectedFinding.review_state !== 'rejected' && !busyId) {
+      } else if (idx >= 0 && key === 'r' && selectedFinding && selectedFinding.review_state !== 'rejected' && !busyId) {
         e.preventDefault();
         handleReviewAction(selectedFinding, 'reject');
       }
@@ -284,10 +290,10 @@ export function EvidenceReviewPage() {
         <div>
           <h1 className="text-2xl font-bold text-navy tracking-tight">Evidence Review</h1>
           <p className="text-sm text-ink-muted mt-0.5">
-            Click any finding to highlight its exact supporting quote in the immutable client message.
+            {findings.filter(f => f.review_state !== 'suggested').length} of {findings.length} reviewed · Select a finding to see the client’s exact words.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
@@ -423,7 +429,7 @@ export function EvidenceReviewPage() {
           )}
 
           <div className="pt-3 border-t border-line flex flex-col gap-1.5 text-[11px] text-ink-muted">
-            <div className="font-mono truncate">SHA-256: {activeRequest.text_hash}</div>
+            <details><summary className="cursor-pointer">Message fingerprint</summary><span className="font-mono break-all">SHA-256: {activeRequest.text_hash}</span></details>
             {selectedFinding && selectedFinding.status === 'missing' && (
               <div className="rounded-lg bg-missing-bg border border-missing-border text-missing-text px-3 py-2 text-xs font-medium mt-1">
                 <strong>{selectedFinding.code}:</strong> No source quote exists — this information is missing from the client’s message.
@@ -524,12 +530,14 @@ export function EvidenceReviewPage() {
 
         {/* Right: Findings List */}
         <div className="lg:col-span-7 flex flex-col gap-3">
+          <input className="md:hidden h-10 px-3 rounded-lg border border-line bg-surface text-sm text-navy" type="search" placeholder="Search findings" aria-label="Search findings" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}/>
           {/* Filter Chips */}
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
                 ['all', `All (${findings.length})`],
-                ['confirmed', `Confirmed (${findings.filter((f) => f.status === 'confirmed' || f.review_state === 'confirmed').length})`],
+                ['pending', `To review (${findings.filter(f => f.review_state === 'suggested').length})`],
+                ['confirmed', `Clear (${findings.filter(f => f.status === 'confirmed').length})`],
                 ['unclear', `Unclear (${findings.filter((f) => f.status === 'unclear').length})`],
                 ['missing', `Missing (${findings.filter((f) => f.status === 'missing').length})`],
                 ['contradiction', `Contradictions (${findings.filter((f) => f.contradiction).length})`],
@@ -612,7 +620,7 @@ export function EvidenceReviewPage() {
                                   : 'bg-slate-100 text-ink-muted border-line'
                             }`}
                           >
-                            sev:{f.severity}
+                            Impact · {f.severity}
                           </span>
                         )}
                         {f.confidence && (
@@ -626,7 +634,7 @@ export function EvidenceReviewPage() {
                                   : 'bg-slate-100 text-ink-muted border-line'
                             }`}
                           >
-                            conf:{f.confidence}
+                            Confidence · {f.confidence}
                           </span>
                         )}
                         {(f.technical_specificity || []).map((ts) => (
@@ -642,7 +650,8 @@ export function EvidenceReviewPage() {
                             {ts.term}: {ts.state.replace(/_/g, ' ')}
                           </span>
                         ))}
-                        <StatusBadge variant={f.status} />
+                        {(f.status !== 'confirmed' || f.review_state === 'suggested') &&
+                          <StatusBadge variant={f.status} labelOverride={f.status === 'confirmed' ? 'Clearly stated' : undefined} />}
                         {f.review_state !== 'suggested' && (
                           <StatusBadge variant={f.review_state} />
                         )}
