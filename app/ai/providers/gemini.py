@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from functools import lru_cache
 from typing import Any
+
+from pydantic import BaseModel
 
 try:
     from google import genai
@@ -60,6 +64,12 @@ def sanitize_gemini_json_schema(schema: Any) -> Any:
     return schema
 
 
+@lru_cache(maxsize=64)
+def get_gemini_wire_schema(schema_cls: type[BaseModel]) -> dict[str, Any]:
+    """Compute and cache the sanitized JSON Schema dict for a Pydantic DTO."""
+    return sanitize_gemini_json_schema(schema_cls.model_json_schema())
+
+
 def _is_timeout_error(exc: Exception) -> bool:
     name = type(exc).__name__.lower()
     message = str(exc).lower()
@@ -70,16 +80,30 @@ class GeminiProvider:
     """Real Google Gemini provider implementing LLMProvider."""
 
     provider_name = "gemini"
+    supports_concurrent_calls = _HAS_GENAI_SDK
 
     def __init__(self, *, api_key: str) -> None:
         self._api_key = api_key.strip()
+        self._clients: dict[int, Any] = {}
+        self._clients_lock = threading.Lock()
+
+    def _get_client(self, timeout_ms: int) -> Any:
+        """Lazily create and reuse one google-genai Client per timeout bucket."""
+        with self._clients_lock:
+            client = self._clients.get(timeout_ms)
+            if client is None:
+                client = genai.Client(
+                    api_key=self._api_key,
+                    http_options=types.HttpOptions(timeout=timeout_ms),
+                )
+                self._clients[timeout_ms] = client
+            return client
 
     def research_website_patterns(self, category: str, model: str, timeout: float):
         """Search public examples using only a broad business category."""
-        client = genai.Client(
-            api_key=self._api_key,
-            http_options=types.HttpOptions(timeout=max(1000, int(timeout * 1000))),
-        )
+        if not _HAS_GENAI_SDK or not self._api_key:
+            return "", [], 0, 0
+        client = self._get_client(max(1000, int(timeout * 1000)))
         response = client.models.generate_content(
             model=model,
             contents=(
@@ -110,16 +134,12 @@ class GeminiProvider:
             raise LLMConfigError("GEMINI_API_KEY is not configured.")
 
         timeout_ms = max(1000, int(request.timeout_seconds * 1000))
-        wire_schema = sanitize_gemini_json_schema(request.response_schema.model_json_schema())
+        wire_schema = get_gemini_wire_schema(request.response_schema)
 
         if not _HAS_GENAI_SDK:
             return self._generate_structured_rest(request, wire_schema)
 
-        client = genai.Client(
-            api_key=self._api_key,
-            http_options=types.HttpOptions(timeout=timeout_ms),
-        )
-        wire_schema = sanitize_gemini_json_schema(request.response_schema.model_json_schema())
+        client = self._get_client(timeout_ms)
         config = types.GenerateContentConfig(
             system_instruction=request.system_instruction,
             response_mime_type="application/json",
