@@ -2,6 +2,13 @@ import { Component, type MutableRefObject, type ReactNode, useEffect, useMemo, u
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
+export type SpeakerId = 'maya' | 'rohan' | 'kabir' | 'sam';
+
+export interface SpeakingState {
+  speaker: SpeakerId | null;
+  level: number;
+}
+
 export interface Scope3DProps {
   /** Mutable scroll progress ref (0 -> 1) so scrolling triggers ZERO React re-renders! */
   progressRef: MutableRefObject<number>;
@@ -10,9 +17,11 @@ export interface Scope3DProps {
   /** Interactive Decision D-01 state */
   decisionResolved: boolean;
   decisionOption: 'on_submit' | 'after_approval';
+  /** Mutable real-time voiceover amplitude ref for smooth lip-sync */
+  speakingRef?: MutableRefObject<SpeakingState>;
 }
 
-type CharacterMood = 'confused' | 'listening' | 'confident' | 'celebrating';
+type CharacterMood = 'confused' | 'listening' | 'confident' | 'surprised' | 'celebrating';
 
 class CanvasErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -230,6 +239,8 @@ function HumanFigure({
   bubbleOffset = [0, 2.52, 0.22],
   bubbleScale = [1.65, 0.5, 1],
   phase = 0,
+  speakerId,
+  speakingRef,
 }: {
   jacket: string;
   inner?: string;
@@ -249,6 +260,8 @@ function HumanFigure({
   bubbleOffset?: [number, number, number];
   bubbleScale?: [number, number, number];
   phase?: number;
+  speakerId?: SpeakerId;
+  speakingRef?: MutableRefObject<SpeakingState>;
 }) {
   const rootRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -273,12 +286,15 @@ function HumanFigure({
     const walk = walkRef?.current ?? 0;
     const lookYaw = lookYawRef?.current ?? 0;
 
-    // Smooth periodic blink
+    // Smooth periodic blink + subtle impressed widen when 'surprised'
     const blinkCycle = (t + phase * 1.3) % 4.4;
-    const eyeScaleY = blinkCycle > 4.24 ? 0.14 : 1;
+    const baseEyeScaleY = blinkCycle > 4.24 ? 0.14 : mood === 'surprised' ? 1.18 : 1;
+    const baseEyeScaleX = mood === 'surprised' ? 1.14 : 1;
     if (eyeLRef.current && eyeRRef.current) {
-      eyeLRef.current.scale.y = THREE.MathUtils.damp(eyeLRef.current.scale.y, eyeScaleY, 24, dt);
-      eyeRRef.current.scale.y = THREE.MathUtils.damp(eyeRRef.current.scale.y, eyeScaleY, 24, dt);
+      eyeLRef.current.scale.y = THREE.MathUtils.damp(eyeLRef.current.scale.y, baseEyeScaleY, 16, dt);
+      eyeRRef.current.scale.y = THREE.MathUtils.damp(eyeRRef.current.scale.y, baseEyeScaleY, 16, dt);
+      eyeLRef.current.scale.x = THREE.MathUtils.damp(eyeLRef.current.scale.x, baseEyeScaleX, 12, dt);
+      eyeRRef.current.scale.x = THREE.MathUtils.damp(eyeRRef.current.scale.x, baseEyeScaleX, 12, dt);
     }
 
     // Body breathing / walking / natural celebration hop
@@ -302,6 +318,11 @@ function HumanFigure({
         hRotY += Math.sin(t * 1.5 + phase) * 0.15;
         hRotX = 0.07;
         hRotZ = Math.sin(t * 1.2 + phase) * 0.05;
+      } else if (mood === 'surprised') {
+        // Naturally look up slightly at the unlocked card with gentle impressed tilt
+        hRotY = -0.18 + Math.sin(t * 1.2 + phase) * 0.04;
+        hRotX = -0.13;
+        hRotZ = Math.sin(t * 1.1 + phase) * 0.04;
       } else if (mood === 'listening') {
         hRotX = Math.sin(t * 2.1 + phase) * 0.04;
       } else if (mood === 'celebrating') {
@@ -317,30 +338,40 @@ function HumanFigure({
     // Eyebrows convey emotion clearly
     if (browLRef.current && browRRef.current) {
       const browRot =
-        mood === 'confused' ? -0.28 : mood === 'celebrating' ? 0.14 : mood === 'confident' ? 0.08 : 0;
+        mood === 'confused' ? -0.28 : mood === 'celebrating' ? 0.14 : mood === 'surprised' ? 0.04 : mood === 'confident' ? 0.08 : 0;
       const browY =
-        mood === 'confused' ? 0.064 : mood === 'celebrating' ? 0.082 : mood === 'confident' ? 0.075 : 0.07;
-      browLRef.current.rotation.z = THREE.MathUtils.damp(browLRef.current.rotation.z, browRot, 6, dt);
-      browRRef.current.rotation.z = THREE.MathUtils.damp(browRRef.current.rotation.z, -browRot, 6, dt);
-      browLRef.current.position.y = THREE.MathUtils.damp(browLRef.current.position.y, browY, 6, dt);
-      browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 6, dt);
+        mood === 'confused' ? 0.064 : mood === 'surprised' ? 0.092 : mood === 'celebrating' ? 0.082 : mood === 'confident' ? 0.075 : 0.07;
+      browLRef.current.rotation.z = THREE.MathUtils.damp(browLRef.current.rotation.z, browRot, 7, dt);
+      browRRef.current.rotation.z = THREE.MathUtils.damp(browRRef.current.rotation.z, -browRot, 7, dt);
+      browLRef.current.position.y = THREE.MathUtils.damp(browLRef.current.position.y, browY, 7, dt);
+      browRRef.current.position.y = THREE.MathUtils.damp(browRRef.current.position.y, browY, 7, dt);
     }
 
-    // Dynamic mouth shape & position:
+    // Dynamic mouth shape & position + live audio lip-sync!
     // torusGeometry(arc=Math.PI) draws upper arc (frown ⌢) at z=0 and smile (◡) at z=Math.PI!
+    const isSpeaking = Boolean(speakerId && speakingRef?.current?.speaker === speakerId);
+    const speakLevel = isSpeaking ? Math.min(1, speakingRef!.current.level) : 0;
     if (mouthRef.current) {
       const targetRot = mood === 'confused' ? 0 : Math.PI;
-      const targetY = mood === 'confused' ? -0.095 : mood === 'celebrating' ? -0.064 : -0.068;
-      const targetSX = mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
-      const targetSY = mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
+      const baseY = mood === 'confused' ? -0.095 : mood === 'surprised' ? -0.078 : mood === 'celebrating' ? -0.064 : -0.068;
+      const baseSX = mood === 'surprised' ? 0.62 : mood === 'celebrating' ? 1.28 : mood === 'listening' ? 0.85 : 1.05;
+      const baseSY = mood === 'surprised' ? 0.92 : mood === 'celebrating' ? 1.1 : mood === 'listening' ? 0.45 : 0.85;
+      // Add smooth syllable openness driven by real voiceover amplitude
+      const targetY = isSpeaking ? baseY - speakLevel * 0.01 : baseY;
+      const targetSX = isSpeaking ? baseSX * (0.9 + speakLevel * 0.28) : baseSX;
+      const targetSY = isSpeaking ? Math.max(0.7, baseSY + speakLevel * 1.45) : baseSY;
+      const dampRate = isSpeaking ? 18 : 7;
       mouthRef.current.rotation.z = THREE.MathUtils.damp(mouthRef.current.rotation.z, targetRot, 7, dt);
-      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, 7, dt);
-      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, 7, dt);
-      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, 7, dt);
+      mouthRef.current.position.y = THREE.MathUtils.damp(mouthRef.current.position.y, targetY, dampRate, dt);
+      mouthRef.current.scale.x = THREE.MathUtils.damp(mouthRef.current.scale.x, targetSX, dampRate, dt);
+      mouthRef.current.scale.y = THREE.MathUtils.damp(mouthRef.current.scale.y, targetSY, dampRate, dt);
     }
 
-    // Rosy cheek warmth rises gently when happy / celebrating
-    const targetCheek = mood === 'celebrating' ? 0.42 : mood === 'confident' ? 0.28 : 0.16;
+    // Soft rosy blush on Maya (female); very subtle natural warmth on Rohan/Kabir/Sam (male)
+    const isFemale = style === 'bob';
+    const targetCheek = isFemale
+      ? mood === 'celebrating' ? 0.64 : mood === 'confident' ? 0.52 : mood === 'surprised' ? 0.55 : 0.36
+      : mood === 'surprised' ? 0.14 : 0.06;
     if (cheekLRef.current && cheekRRef.current) {
       cheekLRef.current.opacity = THREE.MathUtils.damp(cheekLRef.current.opacity, targetCheek, 4, dt);
       cheekRRef.current.opacity = THREE.MathUtils.damp(cheekRRef.current.opacity, targetCheek, 4, dt);
@@ -360,15 +391,23 @@ function HumanFigure({
         lShoulderX = Math.sin(walk) * 0.28;
         rElbowX = -0.28;
         lElbowX = -0.45;
+      } else if (mood === 'surprised') {
+        // Natural impressed reaction — hands relaxed and WIDE away from faces so expressions stay 100% visible!
+        rShoulderX = -0.35;
+        rShoulderZ = -0.42;
+        rElbowX = -0.45;
+        lShoulderX = isGuide ? -0.58 : -0.32;
+        lShoulderZ = isGuide ? 0.12 : 0.42;
+        lElbowX = isGuide ? -0.82 : -0.4;
       } else if (mood === 'celebrating') {
-        // Coordinated, calm joyful raised arms & gentle waves
-        const wave = Math.sin(t * 4.2 + phase) * 0.18;
-        rShoulderX = -2.45;
-        rShoulderZ = -0.42 + wave;
-        rElbowX = -0.25;
-        lShoulderX = isGuide ? -0.58 : -2.35;
-        lShoulderZ = isGuide ? 0.16 : 0.42 - wave;
-        lElbowX = isGuide ? -0.5 : -0.25;
+        // Arms spread WIDE out & up above shoulders — NEVER blocking their faces!
+        const wave = Math.sin(t * 4.2 + phase) * 0.14;
+        rShoulderX = -2.25;
+        rShoulderZ = -0.78 + wave;
+        rElbowX = -0.22;
+        lShoulderX = isGuide ? -0.58 : -2.2;
+        lShoulderZ = isGuide ? 0.16 : 0.78 - wave;
+        lElbowX = isGuide ? -0.5 : -0.22;
       } else if (isGuide) {
         // Cool relaxed posture: left palm holds tablet steady, right hand gestures smoothly up at the projection
         lShoulderX = -0.62;
@@ -412,96 +451,97 @@ function HumanFigure({
 
   return (
     <group ref={rootRef} position={position} rotation={[0, rotationY, 0]} scale={[1.18, 1.18, 1.18]}>
-      {/* Tailored Legs + White Sneakers with Dark Sole */}
-      <group ref={legLRef} position={[-0.105, 0.78, 0]}>
-        <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.72} />
+      {/* Cute cartoon stubby legs + rounded shoes with cel-shaded #292326 outline */}
+      <group ref={legLRef} position={[-0.145, 0.52, 0]}>
+        <mesh position={[0, -0.22, 0]}>
+          <capsuleGeometry args={[0.088, 0.24, 6, 12]} />
+          <meshStandardMaterial color={pants} roughness={0.62} />
         </mesh>
-        <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.135, 0.078, 0.24]} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.0, 0.62, 1.35]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
           <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
         </mesh>
-        <mesh position={[0, -0.748, 0.055]}>
-          <boxGeometry args={[0.14, 0.022, 0.245]} />
-          <meshStandardMaterial color="#292326" roughness={0.55} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.08, 0.68, 1.43]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
       </group>
-      <group ref={legRRef} position={[0.105, 0.78, 0]}>
-        <mesh position={[0, -0.34, 0]}>
-          <cylinderGeometry args={[0.078, 0.062, 0.68, 10]} />
-          <meshStandardMaterial color={pants} roughness={0.72} />
+      <group ref={legRRef} position={[0.145, 0.52, 0]}>
+        <mesh position={[0, -0.22, 0]}>
+          <capsuleGeometry args={[0.088, 0.24, 6, 12]} />
+          <meshStandardMaterial color={pants} roughness={0.62} />
         </mesh>
-        <mesh position={[0, -0.71, 0.055]}>
-          <boxGeometry args={[0.135, 0.078, 0.24]} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.0, 0.62, 1.35]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
           <meshStandardMaterial color="#FCFAF7" roughness={0.42} />
         </mesh>
-        <mesh position={[0, -0.748, 0.055]}>
-          <boxGeometry args={[0.14, 0.022, 0.245]} />
-          <meshStandardMaterial color="#292326" roughness={0.55} />
+        <mesh position={[0, -0.44, 0.05]} scale={[1.08, 0.68, 1.43]}>
+          <sphereGeometry args={[0.125, 14, 10]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
       </group>
 
-      {/* Waist & Belt Detail */}
-      <mesh position={[0, 0.85, 0]}>
-        <cylinderGeometry args={[0.2, 0.185, 0.16, 14]} />
-        <meshStandardMaterial color={pants} roughness={0.7} />
+      {/* Torso: straight broad-shoulder jacket for male characters (Rohan/Kabir/Sam), soft silhouette for Maya */}
+      <mesh position={[0, 0.84, 0]}>
+        <cylinderGeometry args={style === 'bob' ? [0.24, 0.36, 0.68, 22] : [0.31, 0.26, 0.68, 22]} />
+        <meshStandardMaterial color={jacket} roughness={0.55} />
       </mesh>
-      <mesh position={[0, 0.915, 0]}>
-        <cylinderGeometry args={[0.204, 0.204, 0.036, 14]} />
-        <meshStandardMaterial color="#292326" roughness={0.45} />
-      </mesh>
-
-      {/* Tailored Jacket Torso + Open Lapels + Crisp Inner Shirt */}
-      <mesh position={[0, 1.19, 0]}>
-        <cylinderGeometry args={[0.242, 0.198, 0.56, 14]} />
-        <meshStandardMaterial color={jacket} roughness={0.56} />
-      </mesh>
-      <mesh position={[0, 1.2, 0.185]}>
-        <boxGeometry args={[0.145, 0.52, 0.055]} />
-        <meshStandardMaterial color={inner} roughness={0.6} />
-      </mesh>
-      <mesh position={[-0.088, 1.37, 0.198]} rotation={[0.14, 0, -0.18]}>
-        <boxGeometry args={[0.048, 0.22, 0.03]} />
-        <meshStandardMaterial color={jacket} roughness={0.5} />
-      </mesh>
-      <mesh position={[0.088, 1.37, 0.198]} rotation={[0.14, 0, 0.18]}>
-        <boxGeometry args={[0.048, 0.22, 0.03]} />
-        <meshStandardMaterial color={jacket} roughness={0.5} />
-      </mesh>
-      {/* Shoulders */}
-      <mesh position={[0, 1.44, 0]} scale={[1.15, 0.46, 0.72]}>
-        <sphereGeometry args={[0.225, 14, 10]} />
-        <meshStandardMaterial color={jacket} roughness={0.56} />
+      <mesh position={[0, 0.84, 0]} scale={[1.045, 1.03, 1.045]}>
+        <cylinderGeometry args={style === 'bob' ? [0.24, 0.36, 0.68, 22] : [0.31, 0.26, 0.68, 22]} />
+        <meshBasicMaterial color="#292326" side={THREE.BackSide} />
       </mesh>
 
-      {/* Articulated Left Arm (smooth rounded shoulder cap!) */}
-      <group ref={armLRef} position={[-0.24, 1.4, 0]}>
-        <mesh position={[0, 0, 0]}>
-          <sphereGeometry args={[0.068, 10, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+      {/* Cute Center Inner Shirt Strip + Accent Button */}
+      <mesh position={[0, 0.86, 0.22]} rotation={[-0.14, 0, 0]}>
+        <boxGeometry args={[0.13, 0.44, 0.06]} />
+        <meshStandardMaterial color={inner} roughness={0.58} />
+      </mesh>
+      <mesh position={[0, 0.86, 0.285]} scale={[1, 1, 0.45]}>
+        <sphereGeometry args={[0.044, 12, 12]} />
+        <meshStandardMaterial color={isGuide ? '#D9BFA5' : '#642B38'} roughness={0.45} />
+      </mesh>
+
+      {/* Scarf / Collar Ring */}
+      <mesh position={[0, 1.18, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.24, 0.062, 12, 26]} />
+        <meshStandardMaterial color={isGuide ? '#D9BFA5' : style === 'bob' ? '#642B38' : style === 'swept' ? '#D9BFA5' : '#873F4C'} roughness={0.48} />
+      </mesh>
+      <mesh position={[0, 1.18, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1.06, 1.06, 1.08]}>
+        <torusGeometry args={[0.24, 0.062, 12, 26]} />
+        <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+      </mesh>
+
+      {/* Articulated Cartoon Left Arm (capsule sleeve + outline + stubby hand!) */}
+      <group ref={armLRef} position={[-0.31, 1.1, 0]}>
+        <mesh position={[0, -0.11, 0.02]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshStandardMaterial color={jacket} roughness={0.55} />
         </mesh>
-        <mesh position={[0, -0.15, 0]}>
-          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+        <mesh position={[0, -0.11, 0.02]} scale={[1.07, 1.05, 1.07]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <group ref={forearmLRef} position={[0, -0.29, 0]}>
-          <mesh position={[0, -0.13, 0]}>
-            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
-            <meshStandardMaterial color={jacket} roughness={0.56} />
+        <group ref={forearmLRef} position={[0, -0.23, 0.03]}>
+          <mesh position={[0, -0.11, 0]}>
+            <capsuleGeometry args={[0.074, 0.14, 6, 12]} />
+            <meshStandardMaterial color={jacket} roughness={0.55} />
           </mesh>
-          <mesh position={[0, -0.27, 0]}>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color={skin} roughness={0.48} />
+          <mesh position={[0, -0.22, 0.02]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshStandardMaterial color={skin} roughness={0.52} />
+          </mesh>
+          <mesh position={[0, -0.22, 0.02]} scale={[1.08, 1.08, 1.08]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshBasicMaterial color="#292326" side={THREE.BackSide} />
           </mesh>
           {isGuide && (
-            <group position={[0.04, -0.27, 0.11]} rotation={[-1.08, 0.1, 0]}>
+            <group position={[0.05, -0.22, 0.13]} rotation={[-1.08, 0.1, 0]}>
               <mesh>
-                <boxGeometry args={[0.32, 0.22, 0.024]} />
+                <boxGeometry args={[0.34, 0.24, 0.028]} />
                 <meshStandardMaterial color="#292326" roughness={0.35} />
               </mesh>
-              <mesh position={[0, 0, 0.014]}>
-                <planeGeometry args={[0.28, 0.18]} />
+              <mesh position={[0, 0, 0.016]}>
+                <planeGeometry args={[0.3, 0.19]} />
                 <meshStandardMaterial color="#873F4C" emissive="#873F4C" emissiveIntensity={0.85} />
               </mesh>
             </group>
@@ -509,145 +549,204 @@ function HumanFigure({
         </group>
       </group>
 
-      {/* Articulated Right Arm (smooth rounded shoulder cap!) + Champagne Watch on Sam */}
-      <group ref={armRRef} position={[0.24, 1.4, 0]}>
-        <mesh position={[0, 0, 0]}>
-          <sphereGeometry args={[0.068, 10, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+      {/* Articulated Cartoon Right Arm (capsule sleeve + outline + Champagne Watch on Sam!) */}
+      <group ref={armRRef} position={[0.31, 1.1, 0]}>
+        <mesh position={[0, -0.11, 0.02]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshStandardMaterial color={jacket} roughness={0.55} />
         </mesh>
-        <mesh position={[0, -0.15, 0]}>
-          <cylinderGeometry args={[0.062, 0.054, 0.3, 10]} />
-          <meshStandardMaterial color={jacket} roughness={0.56} />
+        <mesh position={[0, -0.11, 0.02]} scale={[1.07, 1.05, 1.07]}>
+          <capsuleGeometry args={[0.082, 0.16, 6, 12]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <group ref={forearmRRef} position={[0, -0.29, 0]}>
-          <mesh position={[0, -0.13, 0]}>
-            <cylinderGeometry args={[0.052, 0.044, 0.26, 10]} />
-            <meshStandardMaterial color={jacket} roughness={0.56} />
+        <group ref={forearmRRef} position={[0, -0.23, 0.03]}>
+          <mesh position={[0, -0.11, 0]}>
+            <capsuleGeometry args={[0.074, 0.14, 6, 12]} />
+            <meshStandardMaterial color={jacket} roughness={0.55} />
           </mesh>
           {isGuide && (
-            <mesh position={[0, -0.22, 0]}>
-              <cylinderGeometry args={[0.048, 0.048, 0.028, 10]} />
+            <mesh position={[0, -0.17, 0.01]}>
+              <cylinderGeometry args={[0.068, 0.068, 0.032, 12]} />
               <meshStandardMaterial color="#D9BFA5" metalness={0.55} roughness={0.3} />
             </mesh>
           )}
-          <mesh position={[0, -0.27, 0]}>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color={skin} roughness={0.48} />
+          <mesh position={[0, -0.22, 0.02]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshStandardMaterial color={skin} roughness={0.52} />
+          </mesh>
+          <mesh position={[0, -0.22, 0.02]} scale={[1.08, 1.08, 1.08]}>
+            <sphereGeometry args={[0.078, 12, 12]} />
+            <meshBasicMaterial color="#292326" side={THREE.BackSide} />
           </mesh>
         </group>
       </group>
 
-      {/* Sculpted Neck */}
-      <mesh position={[0, 1.54, 0]}>
-        <cylinderGeometry args={[0.058, 0.068, 0.15, 10]} />
-        <meshStandardMaterial color={skin} roughness={0.5} />
-      </mesh>
+      {/* Big Adorable Cel-Shaded Chibi Head (recolored strictly to ScopePilot palette!) */}
+      <group ref={headRef} position={[0, 1.56, 0]}>
+        <mesh scale={[1.09, 0.96, 1.0]}>
+          <sphereGeometry args={[0.37, 26, 22]} />
+          <meshStandardMaterial color={skin} roughness={0.56} />
+        </mesh>
+        <mesh scale={[1.135, 1.005, 1.045]}>
+          <sphereGeometry args={[0.37, 26, 22]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+        </mesh>
+        {/* Cute Chibi Ears */}
+        {[-0.39, 0.39].map((ex) => (
+          <group key={ex} position={[ex, -0.02, -0.01]}>
+            <mesh scale={[0.62, 1.0, 0.72]}>
+              <sphereGeometry args={[0.074, 10, 10]} />
+              <meshStandardMaterial color={skin} roughness={0.56} />
+            </mesh>
+            <mesh scale={[0.69, 1.08, 0.79]}>
+              <sphereGeometry args={[0.074, 10, 10]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+            </mesh>
+          </group>
+        ))}
 
-      {/* Detailed Sculpted Head */}
-      <group ref={headRef} position={[0, 1.77, 0]}>
-        <mesh scale={[0.93, 1.04, 0.96]}>
-          <sphereGeometry args={[0.205, 18, 16]} />
-          <meshStandardMaterial color={skin} roughness={0.46} />
+        {/* Hair Cap Dome + Side Bangs + Front Fringe Cones */}
+        <mesh position={[0, 0.035, -0.01]} rotation={[-0.16, 0, 0]} scale={[1.11, 1.0, 1.06]}>
+          <sphereGeometry args={[0.388, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
+          <meshStandardMaterial color={hair} roughness={0.48} />
         </mesh>
-        {/* Ears */}
-        <mesh position={[-0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
-          <sphereGeometry args={[0.048, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
+        <mesh position={[0, 0.035, -0.01]} rotation={[-0.16, 0, 0]} scale={[1.15, 1.04, 1.1]}>
+          <sphereGeometry args={[0.388, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
+          <meshBasicMaterial color="#292326" side={THREE.BackSide} />
         </mesh>
-        <mesh position={[0.184, 0, -0.01]} scale={[0.42, 0.82, 0.62]}>
-          <sphereGeometry args={[0.048, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
-        </mesh>
-        {/* Subtle nose */}
-        <mesh position={[0, -0.014, 0.195]} scale={[0.58, 0.95, 0.62]}>
-          <sphereGeometry args={[0.025, 8, 8]} />
-          <meshStandardMaterial color={skin} roughness={0.5} />
-        </mesh>
+        {style === 'bob' &&
+          [-1, 1].map((side) => (
+            <mesh key={side} position={[side * 0.33, -0.02, 0.13]} rotation={[0.14, 0, side * 0.22]}>
+              <capsuleGeometry args={[0.064, 0.18, 6, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+          ))}
+        {(style === 'bob' ? [-2, -1, 0, 1, 2] : [-1, 0, 1]).map((i) => (
+          <mesh
+            key={i}
+            position={[i * (style === 'bob' ? 0.095 : 0.12), (style === 'bob' ? 0.18 : 0.23) + Math.abs(i) * 0.012, 0.29 - Math.abs(i) * 0.025]}
+            rotation={[2.92, 0, i * 0.14]}
+          >
+            <coneGeometry args={[style === 'bob' ? 0.072 : 0.068, style === 'bob' ? 0.19 : 0.14, 8]} />
+            <meshStandardMaterial color={hair} roughness={0.48} />
+          </mesh>
+        ))}
 
-        {/* Distinct Tailored Hairstyles */}
-        <mesh position={[0, 0.075, -0.02]}>
-          <sphereGeometry args={[0.214, 18, 12, 0, Math.PI * 2, 0, style === 'bob' ? Math.PI * 0.58 : Math.PI * 0.5]} />
-          <meshStandardMaterial color={hair} roughness={0.65} />
-        </mesh>
+        {/* Distinct Hair & Headgear Matching Each Character's Voice Gender */}
         {style === 'bob' && (
-          <>
-            <mesh position={[-0.168, -0.055, -0.03]}>
-              <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.65} />
+          <group position={[-0.06, 0.38, -0.02]} rotation={[0, 0, 0.22]}>
+            <mesh>
+              <cylinderGeometry args={[0.31, 0.22, 0.11, 20]} />
+              <meshStandardMaterial color="#642B38" roughness={0.48} />
             </mesh>
-            <mesh position={[0.168, -0.055, -0.03]}>
-              <capsuleGeometry args={[0.055, 0.18, 4, 8]} />
-              <meshStandardMaterial color={hair} roughness={0.65} />
+            <mesh scale={[1.05, 1.1, 1.05]}>
+              <cylinderGeometry args={[0.31, 0.22, 0.11, 20]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
             </mesh>
-          </>
+            <mesh position={[-0.02, 0.065, 0]}>
+              <sphereGeometry args={[0.036, 8, 8]} />
+              <meshStandardMaterial color="#D9BFA5" roughness={0.4} />
+            </mesh>
+          </group>
         )}
-        {(style === 'swept' || style === 'guide') && (
-          <mesh position={[style === 'guide' ? -0.02 : 0.03, 0.185, 0.09]} rotation={[0.22, 0, style === 'guide' ? 0.2 : -0.22]} scale={[1.3, 0.52, 0.68]}>
-            <sphereGeometry args={[0.09, 10, 8]} />
-            <meshStandardMaterial color={hair} roughness={0.62} />
+        {style === 'short' && (
+          /* Rohan: neat short cropped masculine cut with subtle side part */
+          <mesh position={[0.04, 0.37, 0.04]} rotation={[0.18, 0, -0.18]} scale={[1.45, 0.55, 0.9]}>
+            <sphereGeometry args={[0.16, 12, 10]} />
+            <meshStandardMaterial color={hair} roughness={0.48} />
           </mesh>
         )}
+        {style === 'swept' && (
+          /* Kabir: crisp swept-up masculine quiff spikes (no headband!) */
+          <group>
+            <mesh position={[0, 0.37, 0.1]} rotation={[-0.38, 0, -0.12]} scale={[1.3, 0.62, 0.95]}>
+              <sphereGeometry args={[0.15, 12, 10]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[-0.1, 0.41, 0.02]} rotation={[-0.25, 0, 0.22]}>
+              <coneGeometry args={[0.075, 0.18, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[0.1, 0.41, 0.02]} rotation={[-0.25, 0, -0.22]}>
+              <coneGeometry args={[0.075, 0.18, 8]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+          </group>
+        )}
+        {style === 'guide' && (
+          /* Sam: stylish modern brushed-back male quiff (NO bun, NO hair clip!) */
+          <group>
+            <mesh position={[0, 0.37, 0.08]} rotation={[-0.42, 0, -0.08]} scale={[1.55, 0.68, 1.15]}>
+              <sphereGeometry args={[0.15, 14, 10]} />
+              <meshStandardMaterial color={hair} roughness={0.48} />
+            </mesh>
+            <mesh position={[0, 0.36, 0.08]} rotation={[-0.42, 0, -0.08]} scale={[1.63, 0.75, 1.22]}>
+              <sphereGeometry args={[0.15, 14, 10]} />
+              <meshBasicMaterial color="#292326" side={THREE.BackSide} />
+            </mesh>
+          </group>
+        )}
 
-        {/* Eyes with white sclera, pupil & specular catchlight + smooth blinking */}
-        {[-0.068, 0.068].map((ex, i) => (
-          <group key={ex} ref={i === 0 ? eyeLRef : eyeRRef} position={[ex, 0.018, 0.182]}>
-            <mesh scale={[1.05, 1.0, 0.45]}>
-              <sphereGeometry args={[0.03, 8, 8]} />
-              <meshBasicMaterial color="#FCFAF7" />
+        {/* Glossy Anime Eyes + Dual Catchlights + Blink Scale Support */}
+        {[-0.148, 0.148].map((ex, i) => (
+          <group key={ex} ref={i === 0 ? eyeLRef : eyeRRef} position={[ex, -0.012, 0.34]}>
+            <mesh scale={[0.92, 1.22, 0.42]}>
+              <sphereGeometry args={[0.056, 14, 14]} />
+              <meshStandardMaterial color="#292326" roughness={0.14} metalness={0.08} />
             </mesh>
-            <mesh position={[0, 0, 0.012]}>
+            <mesh position={[-0.014, 0.024, 0.022]}>
               <sphereGeometry args={[0.018, 8, 8]} />
-              <meshStandardMaterial color="#292326" roughness={0.2} />
+              <meshBasicMaterial color="#FFFFFF" />
             </mesh>
-            <mesh position={[0.006, 0.006, 0.026]}>
-              <sphereGeometry args={[0.005, 6, 6]} />
+            <mesh position={[0.016, -0.022, 0.022]}>
+              <sphereGeometry args={[0.008, 6, 6]} />
               <meshBasicMaterial color="#FFFFFF" />
             </mesh>
           </group>
         ))}
 
-        {/* Expressive Eyebrows */}
-        <mesh ref={browLRef} position={[-0.068, 0.07, 0.19]}>
-          <boxGeometry args={[0.052, 0.012, 0.012]} />
+        {/* Expressive Cartoon Eyebrows (slightly thicker & bolder on male characters) */}
+        <mesh ref={browLRef} position={[-0.148, 0.072, 0.34]}>
+          <boxGeometry args={[style === 'bob' ? 0.095 : 0.108, style === 'bob' ? 0.018 : 0.028, 0.018]} />
           <meshStandardMaterial color={hair} />
         </mesh>
-        <mesh ref={browRRef} position={[0.068, 0.07, 0.19]}>
-          <boxGeometry args={[0.052, 0.012, 0.012]} />
+        <mesh ref={browRRef} position={[0.148, 0.072, 0.34]}>
+          <boxGeometry args={[style === 'bob' ? 0.095 : 0.108, style === 'bob' ? 0.018 : 0.028, 0.018]} />
           <meshStandardMaterial color={hair} />
         </mesh>
 
-        {/* Warm Rosy Cheeks (intensify on celebration!) */}
-        <mesh position={[-0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
-          <sphereGeometry args={[0.032, 8, 8]} />
-          <meshBasicMaterial ref={cheekLRef} color="#E08B8A" transparent opacity={0.16} />
+        {/* Warm Rosy Blush Cheeks (subtle on male characters) */}
+        <mesh position={[-0.228, -0.085, 0.3]} rotation={[0, -0.42, 0]} scale={[1.25, 0.65, 0.25]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshBasicMaterial ref={cheekLRef} color="#E69A97" transparent opacity={style === 'bob' ? 0.42 : 0.06} />
         </mesh>
-        <mesh position={[0.108, -0.025, 0.16]} scale={[1.15, 0.62, 0.3]}>
-          <sphereGeometry args={[0.032, 8, 8]} />
-          <meshBasicMaterial ref={cheekRRef} color="#E08B8A" transparent opacity={0.16} />
+        <mesh position={[0.228, -0.085, 0.3]} rotation={[0, 0.42, 0]} scale={[1.25, 0.65, 0.25]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshBasicMaterial ref={cheekRRef} color="#E69A97" transparent opacity={style === 'bob' ? 0.42 : 0.06} />
         </mesh>
 
-        {/* Thin stylish glasses on Rohan */}
+        {/* Stylish Dark Charcoal Studio Glasses on Rohan */}
         {glasses && (
-          <group position={[0, 0.018, 0.205]}>
-            <mesh position={[-0.068, 0, 0]}>
-              <torusGeometry args={[0.045, 0.007, 6, 16]} />
-              <meshStandardMaterial color="#292326" metalness={0.5} />
+          <group position={[0, -0.012, 0.37]}>
+            <mesh position={[-0.148, 0, 0]}>
+              <torusGeometry args={[0.082, 0.013, 8, 22]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
-            <mesh position={[0.068, 0, 0]}>
-              <torusGeometry args={[0.045, 0.007, 6, 16]} />
-              <meshStandardMaterial color="#292326" metalness={0.5} />
+            <mesh position={[0.148, 0, 0]}>
+              <torusGeometry args={[0.082, 0.013, 8, 22]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
-            <mesh position={[0, 0.002, 0]}>
-              <boxGeometry args={[0.044, 0.007, 0.008]} />
-              <meshStandardMaterial color="#292326" />
+            <mesh position={[0, 0.005, 0]}>
+              <boxGeometry args={[0.11, 0.014, 0.012]} />
+              <meshStandardMaterial color="#292326" metalness={0.3} roughness={0.35} />
             </mesh>
           </group>
         )}
 
-        {/* Dynamic Mouth (initialized as subtle smile at z=Math.PI) */}
-        <mesh ref={mouthRef} position={[0, -0.068, 0.19]} rotation={[0, 0, Math.PI]}>
-          <torusGeometry args={[0.036, 0.0085, 6, 14, Math.PI]} />
-          <meshStandardMaterial color="#8A5240" />
+        {/* Dynamic Mouth (full real-time lip-sync + expression flip!) */}
+        <mesh ref={mouthRef} position={[0, -0.072, 0.352]} rotation={[0, 0, Math.PI]}>
+          <torusGeometry args={[0.044, 0.011, 8, 14, Math.PI]} />
+          <meshStandardMaterial color="#873F4C" />
         </mesh>
       </group>
 
@@ -725,7 +824,7 @@ function ResponsiveCamera() {
   return null;
 }
 
-function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOption }: Scope3DProps) {
+function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOption, speakingRef }: Scope3DProps) {
   const worldRef = useRef<THREE.Group>(null);
   const guideGroupRef = useRef<THREE.Group>(null);
   const boardRef = useRef<THREE.Group>(null);
@@ -752,6 +851,9 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
   const bRohanRef = useRef<THREE.Mesh | null>(null);
   const bKabirRef = useRef<THREE.Mesh | null>(null);
   const bSamRef = useRef<THREE.Mesh | null>(null);
+  const bSam2Ref = useRef<THREE.Mesh | null>(null);
+  const bSam3Ref = useRef<THREE.Mesh | null>(null);
+  const bSam4Ref = useRef<THREE.Mesh | null>(null);
 
   const shadowTex = useMemo(() => makeSoftShadowTexture(), []);
   const floorGlowTex = useMemo(() => makeFloorGlowTexture(), []);
@@ -763,6 +865,9 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       rohan: makeShortBubble('Pay now or later?', '#A13D47', true),
       kabir: makeShortBubble('No delivery date…', '#B77932', true),
       sam: makeShortBubble('Relax. Drop it here.', '#642B38', false),
+      sam2: makeShortBubble('Every claim gets a quote.', '#642B38', false),
+      sam3: makeShortBubble('Resolve once. Unblock work.', '#642B38', false),
+      sam4: makeShortBubble('New asks never break v1.0.', '#642B38', false),
     }),
     [],
   );
@@ -813,8 +918,8 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     const dt = Math.min(delta, 0.05);
     const p = clamp01(progressRef.current);
 
-    // Mutually exclusive, non-merging scene timeline with clean breathing room gaps:
-    // 0.00-0.16 Confusion | 0.18-0.32 Sam enters | 0.35-0.50 Evidence | 0.53-0.67 Gate | 0.70-0.81 v1/v2 | 0.83-0.91 Celebration | 0.93-1.00 Logo
+    // Mutually exclusive, non-merging scene timeline — flows straight from v1/v2 into the ScopePilot reveal:
+    // 0.00-0.16 Confusion | 0.18-0.32 Sam enters | 0.35-0.50 Evidence | 0.53-0.67 Gate | 0.70-0.81 v1/v2 | 0.84-1.00 Logo Reveal
     const guideEnter = smoothstep(0.18, 0.30, p);
     const evIn = smoothstep(0.35, 0.40, p);
     const evOut = smoothstep(0.47, 0.51, p);
@@ -823,7 +928,7 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     const v1In = smoothstep(0.70, 0.74, p);
     const v2In = smoothstep(0.73, 0.76, p);
     const vOut = smoothstep(0.79, 0.82, p);
-    const reveal = smoothstep(0.93, 1.0, p);
+    const reveal = smoothstep(0.84, 0.93, p);
 
     // Emotion arc: expressions flip at the EXACT moment Sam says "Relax. Drop it here." (p === 0.24)!
     const samSpeaksAt = 0.24;
@@ -833,15 +938,13 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
     } else if (p < 0.52) {
       moodRef.current = 'listening';
       lookYawRef.current = 0.24;
-    } else if (p < 0.82) {
-      moodRef.current = decisionResolved && p < 0.68 ? 'celebrating' : 'confident';
-      lookYawRef.current = p < 0.66 ? 0.1 : 0;
     } else {
-      moodRef.current = 'celebrating';
-      lookYawRef.current = 0;
+      // Natural impressed surprise when Decision D-01 is clicked, then calm confident smiles into reveal
+      moodRef.current = decisionResolved && p < 0.68 ? 'surprised' : 'confident';
+      lookYawRef.current = p < 0.66 ? 0.1 : 0;
     }
-    guideMoodRef.current = p >= 0.82 || (p >= 0.52 && decisionResolved && p < 0.68) ? 'celebrating' : 'confident';
-    celebrateVisRef.current = smoothstep(0.83, 0.86, p) * (1 - smoothstep(0.91, 0.94, p));
+    guideMoodRef.current = 'confident';
+    celebrateVisRef.current = 0;
     walkRef.current = guideEnter > 0.02 && guideEnter < 0.96 ? guideEnter * Math.PI * 6 : 0;
 
     // Subtle 3-point cinematic lighting shift by story mood + cursor-follow specular sheen (zero lag!)
@@ -899,12 +1002,17 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       guideGroupRef.current.rotation.y = THREE.MathUtils.damp(guideGroupRef.current.rotation.y, lerp(-0.9, -0.4, guideEnter), 5, dt);
     }
 
-    // Crisp short bubbles — zero overlap with later scenes
-    const b1 = smoothstep(0.0, 0.04, p) * (1 - smoothstep(0.14, 0.17, p));
-    setBubbleVis(bMayaRef.current, b1);
-    setBubbleVis(bRohanRef.current, b1);
-    setBubbleVis(bKabirRef.current, b1);
+    // Crisp short bubbles — VISIBLE IMMEDIATELY at p=0 while Maya/Rohan/Kabir speak, spotlighting active speaker!
+    const b1 = 1 - smoothstep(0.16, 0.21, p);
+    const activeSpeaker = speakingRef?.current?.speaker ?? null;
+    const isIntroGroupTalking = activeSpeaker === 'maya' || activeSpeaker === 'rohan' || activeSpeaker === 'kabir';
+    setBubbleVis(bMayaRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'maya' ? 0.48 : 1));
+    setBubbleVis(bRohanRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'rohan' ? 0.48 : 1));
+    setBubbleVis(bKabirRef.current, b1 * (isIntroGroupTalking && activeSpeaker !== 'kabir' ? 0.48 : 1));
     setBubbleVis(bSamRef.current, smoothstep(samSpeaksAt, samSpeaksAt + 0.03, p) * (1 - smoothstep(0.32, 0.35, p)));
+    setBubbleVis(bSam2Ref.current, smoothstep(0.35, 0.38, p) * (1 - smoothstep(0.47, 0.50, p)));
+    setBubbleVis(bSam3Ref.current, smoothstep(0.53, 0.56, p) * (1 - smoothstep(0.65, 0.68, p)));
+    setBubbleVis(bSam4Ref.current, smoothstep(0.70, 0.73, p) * (1 - smoothstep(0.79, 0.82, p)));
 
     // Other 3 step naturally closer and angle toward Sam's tablet at the exact moment he speaks
     const gather = smoothstep(samSpeaksAt, 0.42, p) * (1 - smoothstep(0.82, 0.88, p));
@@ -942,10 +1050,12 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
       safeRef.current.scale.setScalar(Math.max(0.01, gv));
     }
     if (holdRef.current) {
+      const gv = gateIn * (1 - gateOut);
       holdRef.current.visible = gv > 0.02;
       holdRef.current.scale.setScalar(Math.max(0.01, gv));
-      holdRef.current.position.x = THREE.MathUtils.damp(holdRef.current.position.x, decisionResolved ? -1.45 : 1.45, 5, dt);
-      holdRef.current.position.y = THREE.MathUtils.damp(holdRef.current.position.y, decisionResolved ? 2.55 : 3.35, 5, dt);
+      // Unlocked card glides cleanly beside SAFE TO START — zero overlap with either card OR Maya's head!
+      holdRef.current.position.x = THREE.MathUtils.damp(holdRef.current.position.x, decisionResolved ? 0.95 : 1.48, 5, dt);
+      holdRef.current.position.y = THREE.MathUtils.damp(holdRef.current.position.y, 3.38, 5, dt);
     }
 
     // Scene 5: Baseline v1 -> v2 — strictly between 0.70 and 0.82, completely gone before Celebration!
@@ -1020,18 +1130,31 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
 
         {/* 3 Expressive Freelancers — staggered thought bubbles, smoothly turn toward Sam's tablet! */}
         <group ref={mayaGroupRef} position={[-2.05, 0, -0.22]} rotation={[0, 0.28, 0]}>
-          <HumanFigure style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
+          <HumanFigure speakerId="maya" speakingRef={speakingRef} style="bob" jacket="#3A3034" pants="#292326" skin="#F0C4A8" hair="#2A211C" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.maya} bubbleRef={bMayaRef} bubbleOffset={[-0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={0} />
         </group>
         <group ref={rohanGroupRef} position={[-0.3, 0, -0.4]} rotation={[0, 0.04, 0]}>
-          <HumanFigure style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
+          <HumanFigure speakerId="rohan" speakingRef={speakingRef} style="short" jacket="#40383A" inner="#EEE6DC" pants="#292326" skin="#D59D77" hair="#1C1917" glasses position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.rohan} bubbleRef={bRohanRef} bubbleOffset={[0, 3.06, 0.36]} bubbleScale={[1.58, 0.48, 1]} phase={1.3} />
         </group>
         <group ref={kabirGroupRef} position={[1.25, 0, -0.2]} rotation={[0, -0.28, 0]}>
-          <HumanFigure style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
+          <HumanFigure speakerId="kabir" speakingRef={speakingRef} style="swept" jacket="#526A85" pants="#292326" skin="#E8B89A" hair="#43291F" position={[0, 0, 0]} moodRef={moodRef} lookYawRef={lookYawRef} bubbleTex={bubbles.kabir} bubbleRef={bKabirRef} bubbleOffset={[0.36, 2.48, 0.24]} bubbleScale={[1.56, 0.47, 1]} phase={2.5} />
         </group>
 
         {/* 4th — Chill Sam (hidden until he walks in!) */}
         <group ref={guideGroupRef} position={[5.4, 0, 0.18]} visible={false}>
-          <HumanFigure style="guide" isGuide jacket="#642B38" pants="#292326" skin="#EFC0A2" hair="#292326" position={[0, 0, 0]} moodRef={guideMoodRef} walkRef={walkRef} bubbleTex={bubbles.sam} bubbleRef={bSamRef} bubbleOffset={[0, 2.55, 0.28]} bubbleScale={[1.62, 0.49, 1]} phase={0.7} />
+          <HumanFigure speakerId="sam" speakingRef={speakingRef} style="guide" isGuide jacket="#642B38" pants="#292326" skin="#EFC0A2" hair="#292326" position={[0, 0, 0]} moodRef={guideMoodRef} walkRef={walkRef} bubbleTex={bubbles.sam} bubbleRef={bSamRef} bubbleOffset={[0, 2.52, 0.28]} bubbleScale={[1.66, 0.48, 1]} phase={0.7} />
+          {/* Follow-up explanation bubbles synced to Evidence, Gate & Version beats */}
+          <mesh ref={bSam2Ref} position={[0, 2.52, 0.28]} scale={[1.76, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam2} transparent depthTest={false} />
+          </mesh>
+          <mesh ref={bSam3Ref} position={[0, 2.52, 0.28]} scale={[1.82, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam3} transparent depthTest={false} />
+          </mesh>
+          <mesh ref={bSam4Ref} position={[0, 2.52, 0.28]} scale={[1.82, 0.48, 1]} visible={false}>
+            <planeGeometry args={[1, 1]} />
+            <meshBasicMaterial map={bubbles.sam4} transparent depthTest={false} />
+          </mesh>
         </group>
 
         {/* Tasteful low-overhead Celebration Sparkles */}
@@ -1051,10 +1174,10 @@ function FastStudioWorld({ progressRef, dragYawRef, decisionResolved, decisionOp
             <meshStandardMaterial color={decisionResolved ? '#642B38' : '#292326'} emissive={decisionResolved ? '#873F4C' : '#B77932'} emissiveIntensity={0.65} />
           </mesh>
         </group>
-        <group ref={safeRef} position={[-1.45, 3.35, -0.1]} visible={false}>
+        <group ref={safeRef} position={[-1.02, 3.38, -0.1]} visible={false}>
           <mesh><planeGeometry args={[1.72, 0.72]} /><meshBasicMaterial map={cards.safe} transparent /></mesh>
         </group>
-        <group ref={holdRef} position={[1.45, 3.35, -0.1]} visible={false}>
+        <group ref={holdRef} position={[1.48, 3.38, -0.05]} visible={false}>
           <mesh><planeGeometry args={[1.72, 0.72]} /><meshBasicMaterial map={cards.hold} transparent /></mesh>
         </group>
 
