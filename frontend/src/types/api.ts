@@ -169,6 +169,14 @@ export interface UnresolvedQuestion {
   status: string;
 }
 
+export interface BriefContradiction {
+  id: string;
+  code: string;
+  statement: string;
+  note: string;
+  passages: string[];
+}
+
 export interface BriefData {
   request_id: string;
   project_title: string;
@@ -178,6 +186,7 @@ export interface BriefData {
   functional_requirements: BriefFindingItem[];
   non_functional_requirements: { label: string; value: string }[];
   constraints: BriefFindingItem[];
+  contradictions?: BriefContradiction[];
   scope_constraints: string[];
   assumptions: string[];
   unresolved_questions: UnresolvedQuestion[];
@@ -294,4 +303,59 @@ export interface JobStatus {
   step: string;
   error: string | null;
   created_at: string;
+}
+
+export interface AlignmentOption {
+  key: string;
+  label: string;
+}
+
+export interface AlignmentAnswer {
+  choice_key: string;
+  free_text?: string;
+  submitted_at?: string;
+}
+
+export interface AlignmentResolution {
+  freelancer_text?: string | null;
+  freelancer_approved_at?: string | null;
+  client_text?: string | null;
+  client_approved_at?: string | null;
+}
+
+export interface AlignmentQuestion {
+  id: string;
+  code: string;
+  question: string;
+  version: number;
+  options: AlignmentOption[];
+  state: 'pending' | 'match' | 'conflict' | 'needs_review' | 'agreed_by_both';
+  explanation: string;
+  freelancer_answer: AlignmentAnswer | null;
+  client_answer: AlignmentAnswer | null;
+  resolution: AlignmentResolution | null;
+}
+
+export interface AlignmentSession {
+  session_id: string;
+  project_title: string;
+  client_name: string;
+  status: 'sealed' | 'revealed' | 'expired';
+  expired: boolean;
+  expires_at: string | null;
+  created_at: string | null;
+  freelancer_submitted: boolean;
+  client_submitted: boolean;
+  both_submitted: boolean;
+  provenance_notice: string;
+  match_disclaimer: string;
+  share_path?: string | null;
+  counts: {
+    pending: number;
+    match: number;
+    conflict: number;
+    needs_review: number;
+    agreed_by_both: number;
+  };
+  questions: AlignmentQuestion[];
 }

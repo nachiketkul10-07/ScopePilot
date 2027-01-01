@@ -20,6 +20,7 @@ from app.api.v1.audit import router as api_audit_router
 from app.api.v1.auth import router as api_auth_router
 from app.api.v1.cdd import router as api_cdd_router
 from app.api.v1.changes import router as api_changes_router
+from app.api.v1.expectation_match import router as api_expectation_match_router
 from app.api.v1.frontend_adapter import router as api_frontend_adapter_router
 from app.api.v1.pipeline import router as api_pipeline_router
 from app.api.v1.projects import router as api_projects_router
@@ -208,6 +209,7 @@ def create_app() -> FastAPI:
     app.include_router(api_pipeline_router, prefix="/api/v1")
     app.include_router(api_cdd_router, prefix="/api/v1")
     app.include_router(api_changes_router, prefix="/api/v1")
+    app.include_router(api_expectation_match_router, prefix="/api/v1")
     app.include_router(api_scope_router, prefix="/api/v1")
 
     assets_dir = FRONTEND_DIST_DIR / "assets"

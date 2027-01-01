@@ -1,4 +1,5 @@
 import type {
+  AlignmentSession,
   AuditEvent,
   BriefData,
   DecisionsWorkspace,
@@ -198,4 +199,41 @@ export const api = {
 
   listAudit: (requestId?: string) =>
     request<AuditEvent[]>(requestId ? `/audit?request_id=${encodeURIComponent(requestId)}` : '/audit'),
+
+  getAlignment: (requestId: string) =>
+    request<{ session: AlignmentSession | null }>(`/requests/${requestId}/alignment`),
+  createAlignment: (requestId: string, expiresInHours = 72) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment`, {
+      method: 'POST',
+      body: JSON.stringify({ expires_in_hours: expiresInHours }),
+    }),
+  submitFreelancerAlignment: (
+    requestId: string,
+    answers: { question_id: string; choice_key: string; free_text?: string }[],
+  ) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment/freelancer-answers`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+  resolveAlignmentMismatch: (requestId: string, questionId: string, resolutionText: string) =>
+    request<{ session: AlignmentSession }>(`/requests/${requestId}/alignment/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ question_id: questionId, resolution_text: resolutionText }),
+    }),
+
+  clientGetAlignment: (token: string) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}`),
+  clientSubmitAlignment: (
+    token: string,
+    answers: { question_id: string; choice_key: string; free_text?: string }[],
+  ) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+  clientApproveResolution: (token: string, questionId: string, resolutionText: string) =>
+    request<{ session: AlignmentSession }>(`/align/${encodeURIComponent(token)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ question_id: questionId, resolution_text: resolutionText }),
+    }),
 };

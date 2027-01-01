@@ -2035,6 +2035,7 @@ def _build_brief_data(
     confirmed_reqs = []
     functional_reqs = []
     constraints = []
+    contradictions: list[dict[str, Any]] = []
     unresolved_pool: list[dict[str, Any]] = []
     criterion_sources: list[dict[str, Any]] = []
     clarification_ids = {
@@ -2056,7 +2057,18 @@ def _build_brief_data(
             "statement": f["statement"],
             "raw_statement": f["statement"],
             "quote": f["spans"][0]["quote"] if f["spans"] else None,
+            "contradiction": bool(f.get("contradiction", False)),
         }
+        if f.get("contradiction", False):
+            contradictions.append(
+                {
+                    "id": f["id"],
+                    "code": f["code"],
+                    "statement": f["statement"],
+                    "note": f.get("contradiction_note") or f.get("explanation") or "Conflicting client passages require resolution.",
+                    "passages": [s["quote"] for s in f.get("spans", [])[:2] if s.get("quote")],
+                }
+            )
         if _is_confirmed_requirement(f):
             confirmed_reqs.append(item)
             criterion_sources.append({
@@ -2067,17 +2079,24 @@ def _build_brief_data(
                 functional_reqs.append(item)
             elif f["type"] in {"constraint", "date"}:
                 constraints.append(item)
-        elif f["id"] not in clarification_ids:
-            unresolved_pool.append(
-                {
-                    "id": f["id"],
-                    "code": f["code"],
-                    "kind": "finding",
-                    "question": f["statement"],
-                    "why_it_matters": f["explanation"] or "Needs explicit client confirmation.",
-                    "status": f["status"],
-                }
-            )
+        else:
+            # Keep unconfirmed requested features visible (never marked confirmed)
+            # so Functional Requirements isn't blank on ambiguous/conflicting briefs.
+            if f["type"] in {"feature", "deliverable"} and f["status"] in {"confirmed", "unclear"}:
+                functional_reqs.append(item)
+            elif f["type"] in {"constraint", "date"} and not f.get("contradiction", False):
+                constraints.append(item)
+            if f["id"] not in clarification_ids:
+                unresolved_pool.append(
+                    {
+                        "id": f["id"],
+                        "code": f["code"],
+                        "kind": "finding",
+                        "question": f["statement"],
+                        "why_it_matters": f["explanation"] or "Needs explicit client confirmation.",
+                        "status": f["status"],
+                    }
+                )
 
     decisions_summary = []
     for d in ws["decisions"]:
@@ -2208,6 +2227,37 @@ def _build_brief_data(
                 row for row in criteria if (row.get("finding_id") or row.get("decision_id")) not in unchanged
             ]
 
+    # Deduplicate near-identical clarification questions (Doc Sec 06: avoid duplicates)
+    deduped_unresolved: list[dict[str, Any]] = []
+    seen_norms: set[str] = set()
+    seen_token_sets: list[set[str]] = []
+    _stop = {
+        "the", "and", "for", "that", "this", "with", "from", "will", "should",
+        "would", "could", "can", "are", "was", "were", "what", "which", "how",
+        "who", "does", "you", "your", "our", "their", "clarify", "confirm",
+    }
+    for entry in unresolved_pool:
+        raw_q = str(entry.get("question") or "").strip().lower()
+        norm_q = re.sub(r"[^a-z0-9\s]", "", raw_q)
+        norm_q = " ".join(norm_q.split())
+        if not norm_q or norm_q in seen_norms:
+            continue
+        tokens = {t for t in norm_q.split() if len(t) >= 3 and t not in _stop}
+        is_dup = False
+        if len(tokens) >= 3:
+            for prev in seen_token_sets:
+                union = tokens | prev
+                if union and (len(tokens & prev) / len(union)) >= 0.72:
+                    is_dup = True
+                    break
+        if is_dup:
+            continue
+        seen_norms.add(norm_q)
+        if len(tokens) >= 3:
+            seen_token_sets.append(tokens)
+        deduped_unresolved.append(entry)
+    unresolved_pool = deduped_unresolved
+
     return {
         "request_id": str(project.id),
         "project_title": project.title,
@@ -2217,6 +2267,7 @@ def _build_brief_data(
         "functional_requirements": functional_reqs,
         "non_functional_requirements": [{"label": "Constraint", "value": value} for value in scope_constraints],
         "constraints": constraints,
+        "contradictions": contradictions,
         "scope_constraints": scope_constraints,
         "generated_summary": summary.model_dump(),
         "assumptions": assumptions,

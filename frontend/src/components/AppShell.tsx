@@ -10,6 +10,7 @@ import {
   FilePlus2,
   GitBranch,
   GitCompare,
+  Handshake,
   History,
   LayoutDashboard,
   Menu,
@@ -40,6 +41,7 @@ const NAV_GROUPS = [
       { to: '/app/brief', label: 'Project Brief', icon: FileCheck2, step: '05' },
       { to: '/app/compare', label: 'Scope Comparison', icon: GitCompare, step: '06' },
       { to: '/app/versions', label: 'Version History', icon: History, step: '07' },
+      { to: '/app/align', label: 'Alignment', icon: Handshake, step: '08' },
     ],
   },
 ];

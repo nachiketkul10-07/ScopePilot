@@ -51,11 +51,11 @@ export function ProjectBriefPage() {
     try {
       const data = await api.getBrief(activeRequest.id);
       setBrief(data);
-      setObjective(data.objective);
-      setConstraintsText(data.scope_constraints.join('\n'));
-      setAssumptionsText(data.assumptions.join('\n'));
+      setObjective(data.objective ?? '');
+      setConstraintsText((data.scope_constraints ?? []).join('\n'));
+      setAssumptionsText((data.assumptions ?? []).join('\n'));
       setCriteria(
-        data.acceptance_criteria.map((ac) => ({
+        (data.acceptance_criteria ?? []).map((ac) => ({
           ...ac,
           status: computeCriterionStatus(ac),
         })),
@@ -273,10 +273,61 @@ export function ProjectBriefPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main editable brief sheet */}
           <div className="lg:col-span-8 bg-surface border border-line rounded-2xl p-6 shadow-card flex flex-col gap-6">
+            {(brief.contradictions ?? []).length > 0 && (
+              <div className="rounded-xl border border-missing-border bg-missing-bg/70 p-4 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-missing-text">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Conflicts Requiring Resolution ({brief.contradictions!.length})</span>
+                  </div>
+                  <Link
+                    to="/app/evidence"
+                    className="text-[11px] font-semibold text-missing-text underline hover:opacity-80"
+                  >
+                    Review in Evidence
+                  </Link>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {brief.contradictions!.map((cf) => (
+                    <div key={cf.id} className="rounded-lg bg-surface border border-missing-border p-3 text-xs">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Link
+                          to={`/app/evidence?highlight=${encodeURIComponent(cf.code)}`}
+                          className="font-mono text-[10px] font-semibold text-missing-text underline decoration-dotted"
+                        >
+                          {cf.code}
+                        </Link>
+                        <span className="font-semibold text-navy">{cf.statement}</span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted">{cf.note}</p>
+                      {cf.passages.length >= 2 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                          <div className="rounded bg-canvas border border-line px-2 py-1 font-serif italic text-[11px] text-navy">
+                            “{cf.passages[0]}”
+                          </div>
+                          <div className="rounded bg-canvas border border-line px-2 py-1 font-serif italic text-[11px] text-navy">
+                            “{cf.passages[1]}”
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
-              <label htmlFor="brief-objective" className="block text-xs font-semibold uppercase tracking-wider text-teal-dark mb-1.5">
-                Project Objective
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="brief-objective" className="block text-xs font-semibold uppercase tracking-wider text-teal-dark">
+                  Project Objective
+                </label>
+                {(brief.contradictions ?? []).length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-unclear-text bg-unclear-bg border border-unclear-border px-2 py-0.5 rounded-full">
+                    <AlertTriangle className="w-3 h-3" />
+                    Contains conflicting requests — resolve before locking baseline
+                  </span>
+                )}
+              </div>
               <textarea
                 id="brief-objective"
                 value={objective}
@@ -331,17 +382,28 @@ export function ProjectBriefPage() {
               <div>
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-2">Functional Requirements</h2>
                 <ul className="space-y-1.5 text-xs text-ink">
-                  {brief.functional_requirements.map((r) => (
-                    <li key={r.id} className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <Link
-                        to={`/app/evidence?highlight=${encodeURIComponent(r.code)}`}
-                        className="font-mono text-[10px] font-semibold text-teal hover:underline mr-1.5"
-                      >
-                        {r.code}
-                      </Link>
-                      <span>{r.statement}</span>
+                  {brief.functional_requirements.map((r) => {
+                    const isConfirmed = r.status === 'confirmed' && r.review_state === 'confirmed';
+                    return (
+                      <li key={r.id} className="p-2.5 rounded-lg bg-canvas border border-line flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            to={`/app/evidence?highlight=${encodeURIComponent(r.code)}`}
+                            className="font-mono text-[10px] font-semibold text-teal hover:underline"
+                          >
+                            {r.code}
+                          </Link>
+                          <StatusBadge variant={isConfirmed ? 'confirmed' : 'to_be_confirmed'} />
+                        </div>
+                        <span>{r.statement}</span>
+                      </li>
+                    );
+                  })}
+                  {brief.functional_requirements.length === 0 && (
+                    <li className="p-2.5 rounded-lg bg-canvas border border-dashed border-line text-ink-muted">
+                      No functional requirements extracted yet — review source findings first.
                     </li>
-                  ))}
+                  )}
                 </ul>
               </div>
               <div>
