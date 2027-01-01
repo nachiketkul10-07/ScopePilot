@@ -254,6 +254,63 @@ export function DecisionWorkspacePage() {
             );
           })()}
 
+          {/* Bounded Dynamic Workflow Divergence Engine (WDE) Summary */}
+          {ws.wde_summary && (
+            <div
+              className={`rounded-xl border px-4 py-3 text-xs flex flex-col gap-2 shadow-card ${
+                ws.wde_summary.abstained
+                  ? 'bg-unclear-bg/60 border-unclear-border text-unclear-text'
+                  : 'bg-surface border-line text-navy'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 font-semibold">
+                  <GitBranch className="w-3.5 h-3.5 text-teal shrink-0" />
+                  <span>
+                    Workflow Divergence Engine (WDE):{' '}
+                    {ws.wde_summary.abstained
+                      ? `Abstained (${ws.wde_summary.total_combinations} > cap ${ws.wde_summary.cap})`
+                      : `${ws.wde_summary.total_combinations} valid workflow combination(s) (cap ${ws.wde_summary.cap})`}
+                  </span>
+                </div>
+                {!ws.wde_summary.abstained && (
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    <span className="px-2 py-0.5 rounded-full bg-confirmed-bg text-confirmed-text border border-confirmed-border font-semibold">
+                      {ws.wde_summary.safe_core.length} safe-to-build core
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-unclear-bg text-unclear-text border border-unclear-border font-semibold">
+                      {ws.wde_summary.conditional_artifacts.length} conditional
+                    </span>
+                  </div>
+                )}
+              </div>
+              {ws.wde_summary.abstained && ws.wde_summary.abstain_reason && (
+                <p className="text-[11px]">{ws.wde_summary.abstain_reason}</p>
+              )}
+              {!ws.wde_summary.abstained &&
+                (ws.wde_summary.safe_core.length > 0 || ws.wde_summary.conditional_artifacts.length > 0) && (
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    {ws.wde_summary.safe_core.map((item) => (
+                      <span
+                        key={`core-${item}`}
+                        className="px-2 py-0.5 rounded bg-confirmed-bg/50 border border-confirmed-border text-confirmed-text"
+                      >
+                        Safe: {item}
+                      </span>
+                    ))}
+                    {ws.wde_summary.conditional_artifacts.map((item) => (
+                      <span
+                        key={`cond-${item}`}
+                        className="px-2 py-0.5 rounded bg-canvas border border-line text-ink-muted"
+                      >
+                        Conditional: {item}
+                      </span>
+                    ))}
+                  </div>
+                )}
+            </div>
+          )}
+
           {/* Dependency Graph / Sprint Roadmap Switcher */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">

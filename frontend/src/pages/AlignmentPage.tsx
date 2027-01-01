@@ -61,6 +61,7 @@ function optionLabel(q: AlignmentQuestion, key?: string | null) {
 export function AlignmentPage() {
   const { activeRequest, pushToast } = useWorkspace();
   const [session, setSession] = useState<AlignmentSession | null>(null);
+  const [createdSharePath, setCreatedSharePath] = useState<string | null>(null);
   const [pack, setPack] = useState<QuestionPackItem[]>([]);
   const [sections, setSections] = useState<QuestionPackSection[]>([]);
   const [gates, setGates] = useState<QuestionPackGate[]>([]);
@@ -133,6 +134,9 @@ export function AlignmentPage() {
       const ids = overrideIds ?? (selectedPackIds.length > 0 ? selectedPackIds.slice(0, 3) : undefined);
       const res = await api.createAlignment(activeRequest.id, 72, ids);
       setSession(res.session);
+      if (res.session.share_path) {
+        setCreatedSharePath(res.session.share_path);
+      }
       setChoices({});
       setResDrafts({});
       pushToast('success', 'Created expiring Expectation Match link (72h).');
@@ -256,7 +260,8 @@ export function AlignmentPage() {
     }
   };
 
-  const fullShareUrl = session?.share_path ? `${window.location.origin}${session.share_path}` : '';
+  const activeSharePath = session?.share_path || createdSharePath || '';
+  const fullShareUrl = activeSharePath ? `${window.location.origin}${activeSharePath}` : '';
 
   const copyShareUrl = async () => {
     if (!fullShareUrl) return;
@@ -361,7 +366,7 @@ export function AlignmentPage() {
               )}
             </div>
 
-            {fullShareUrl && (
+            {fullShareUrl ? (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <input
                   readOnly
@@ -377,7 +382,7 @@ export function AlignmentPage() {
                   <span>{copied ? 'Copied!' : 'Copy Link'}</span>
                 </button>
                 <a
-                  href={session.share_path || '#'}
+                  href={activeSharePath || '#'}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-line bg-surface text-teal-dark text-xs font-semibold hover:border-teal shrink-0"
@@ -386,7 +391,11 @@ export function AlignmentPage() {
                   <span>Open Client View</span>
                 </a>
               </div>
-            )}
+            ) : session.share_link_active ? (
+              <div className="px-3 py-2 rounded-lg border border-line bg-canvas text-[11px] text-ink-muted">
+                Active client link is hidden after creation for security (only its SHA-256 hash is stored). Click <strong>New Session Link</strong> to generate a fresh shareable link.
+              </div>
+            ) : null}
 
             <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
               <ShieldAlert className="w-3.5 h-3.5 text-unclear shrink-0" />

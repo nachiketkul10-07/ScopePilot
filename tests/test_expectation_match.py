@@ -77,7 +77,14 @@ def test_is_expired_handles_invalid_timestamp() -> None:
     assert is_expired("not-a-timestamp") is True
 
 
-def test_full_expectation_match_sealed_and_dual_approval_flow(client: TestClient) -> None:
+def test_full_expectation_match_sealed_and_dual_approval_flow(
+    client: TestClient,
+    db_session,
+) -> None:
+    from sqlalchemy import select
+
+    from app.models.entities import AuditEvent
+
     req_id = client.get("/api/v1/requests").json()[0]["id"]
 
     # 1. Create expiring session with 2 custom questions (capped at 3).
@@ -108,10 +115,36 @@ def test_full_expectation_match_sealed_and_dual_approval_flow(client: TestClient
     assert created.status_code == 201
     session = created.json()["session"]
     assert session["status"] == "sealed"
+    assert session["share_link_active"] is True
     assert "not identity-verified consent" in session["provenance_notice"].lower()
     token = session["share_path"].split("/")[-1]
     q1_id = session["questions"][0]["id"]
     q2_id = session["questions"][1]["id"]
+
+    # Subsequent GET must NEVER re-expose raw share_path (hashed-token-only persistence).
+    fetched = client.get(f"/api/v1/requests/{req_id}/alignment")
+    assert fetched.status_code == 200
+    assert fetched.json()["session"]["share_path"] is None
+    assert fetched.json()["session"]["share_link_active"] is True
+
+    # Persisted AuditEvent must store token_hash only and never raw_token.
+    events = (
+        db_session.execute(
+            select(AuditEvent).where(AuditEvent.entity_type == "expectation_match_session")
+        )
+        .scalars()
+        .all()
+    )
+    assert len(events) >= 1
+    for ev in events:
+        meta = ev.metadata_json or {}
+        assert "raw_token" not in meta
+        assert token not in str(meta)
+        assert isinstance(meta.get("token_hash"), str) and len(meta["token_hash"]) == 64
+
+    # Invalid client token must return 404.
+    anon_check = TestClient(client.app)
+    assert anon_check.get("/api/v1/align/not-a-real-token").status_code == 404
 
     # 2. Freelancer submits sealed answers. Client MUST NOT see them yet.
     f_sub = client.post(

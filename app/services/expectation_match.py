@@ -202,4 +202,5 @@ def serialize_session_view(
     if viewer == "freelancer":
         token = str(session.get("raw_token") or "")
         payload["share_path"] = f"/align/{token}" if token else None
+        payload["share_link_active"] = bool(session.get("token_hash")) and not expired
     return payload

@@ -132,3 +132,18 @@ def test_wde_abstains_when_over_cap() -> None:
     assert res.abstained is True
     assert res.total_combinations == 243
     assert res.valid_workflows == []
+
+
+def test_adapter_wde_cap_supports_demo_scenario(client) -> None:
+    from app.api.v1.frontend_adapter import WORKFLOW_CAP
+
+    assert WORKFLOW_CAP == 64
+    req_id = client.get("/api/v1/requests").json()[0]["id"]
+    dec_resp = client.get(f"/api/v1/requests/{req_id}/decisions")
+    assert dec_resp.status_code == 200
+    data = dec_resp.json()
+    assert data["workflow_cap"] == 64
+    assert data["wde_summary"]["cap"] == 64
+    assert data["wde_summary"]["abstained"] is False
+    assert data["wde_summary"]["total_combinations"] <= 64
+

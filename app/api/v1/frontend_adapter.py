@@ -66,7 +66,7 @@ DEMO_REQUEST_TEXT = (
     "Keep it simple, and I want it before the festival season."
 )
 PACK_VERSION = "ecommerce-cdd-v1.0"
-WORKFLOW_CAP = 8
+WORKFLOW_CAP = 64
 CLIENT_QUESTION_CAP = 3
 
 # --- Request payloads ---
@@ -659,14 +659,20 @@ def _build_decisions_workspace(
     db: Session,
     owner_id: uuid.UUID,
     project: Project,
+    all_findings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     booking = _ensure_gap_questions_and_core_work(db, owner_id, project)
     excluded_decisions = decision_ids_using_rejected_evidence(
         db, owner_id=owner_id, project_id=project.id
     )
     _ensure_work_items_for_decisions(db, owner_id, project, excluded_decisions)
+    source_findings = (
+        all_findings
+        if all_findings is not None
+        else _list_project_findings(db, owner_id, project.id)
+    )
     findings = [
-        f for f in _list_project_findings(db, owner_id, project.id)
+        f for f in source_findings
         if f["review_state"] not in {"rejected", "dismissed"}
     ]
     dec_rows = (
@@ -1104,7 +1110,7 @@ def _serialize_request_summary(
     req = _get_initial_request(db, owner_id, project.id)
     meta = _project_meta(db, owner_id, project.id)
     findings = _list_project_findings(db, owner_id, project.id)
-    ws = _build_decisions_workspace(db, owner_id, project)
+    ws = _build_decisions_workspace(db, owner_id, project, all_findings=findings)
     changes = _list_project_changes(db, owner_id, project)
     latest_bl = baselines_service.get_latest_baseline(db, owner_id=owner_id, project_id=project.id)
 
@@ -2080,10 +2086,15 @@ def _build_brief_data(
     owner_id: uuid.UUID,
     project: Project,
     settings: Settings | None = None,
+    decisions_ws: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta = _project_meta(db, owner_id, project.id)
     findings = _list_project_findings(db, owner_id, project.id)
-    ws = _build_decisions_workspace(db, owner_id, project)
+    ws = (
+        decisions_ws
+        if decisions_ws is not None
+        else _build_decisions_workspace(db, owner_id, project, all_findings=findings)
+    )
     latest_bl = baselines_service.get_latest_baseline(db, owner_id=owner_id, project_id=project.id)
     draft = db.execute(
         select(BriefDraft).where(
