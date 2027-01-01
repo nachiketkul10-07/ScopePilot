@@ -52,23 +52,30 @@ def _sync_env(env: Any) -> None:
             pass
 
 
+_DIAG: dict[str, Any] = {}
+
+
 def _bind_d1_if_available(env: Any) -> None:
     """Attach the native D1 binding when running inside Cloudflare Workers."""
     db_binding = getattr(env, "DB", None) if env is not None else None
+    _DIAG["has_db_binding"] = db_binding is not None
     if db_binding is None:
         return
     try:
         import app.db.session as db_session  # noqa: WPS433
 
         if db_session.has_override_engine():
+            _DIAG["has_override_engine"] = True
             return
         from sqlalchemy_cloudflare_d1 import create_engine_from_binding  # type: ignore[import-not-found]
 
         engine = create_engine_from_binding(db_binding)
         db_session.set_override_engine(engine)
-    except ImportError:
-        # Leave default engine configuration intact outside Pyodide/D1 environments.
-        pass
+        _DIAG["d1_import_ok"] = True
+        _DIAG["has_override_engine"] = True
+    except Exception as exc:
+        _DIAG["d1_import_ok"] = False
+        _DIAG["d1_error"] = f"{type(exc).__name__}: {exc}"
 
 
 def _build_app(env: Any = None) -> Any:
@@ -92,6 +99,33 @@ try:
             try:
                 _sync_env(self.env)
                 _bind_d1_if_available(self.env)
+                if "/api/v1/worker-diag" in str(getattr(request, "url", "")):
+                    import json
+                    from workers import Response  # type: ignore[import-not-found]
+
+                    import app.db.session as db_session
+
+                    diag = {
+                        **_DIAG,
+                        "override_active": db_session.has_override_engine(),
+                        "db_url": os.environ.get("DATABASE_URL", ""),
+                        "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+                    }
+                    try:
+                        from sqlalchemy import text
+
+                        with db_session.get_engine().connect() as conn:
+                            count = conn.execute(
+                                text("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")
+                            ).scalar()
+                        diag["d1_table_count"] = count
+                    except Exception as exc:
+                        diag["d1_query_error"] = f"{type(exc).__name__}: {exc}"
+                    return Response(
+                        json.dumps(diag),
+                        status=200,
+                        headers={"content-type": "application/json"},
+                    )
                 return await asgi.fetch(_SNAPSHOT_APP, request, self.env)
             except Exception as exc:
                 import json
