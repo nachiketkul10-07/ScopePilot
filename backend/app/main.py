@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router as api_v1_router
+from app.api.alignment import router as alignment_router
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine
 from app.services.seed_service import ensure_demo_project
@@ -50,6 +51,7 @@ async def custom_http_exception_handler(request: Request, exc: HTTPException):
 
 
 app.include_router(api_v1_router, prefix=settings.api_prefix)
+app.include_router(alignment_router, prefix=settings.api_prefix)
 
 
 @app.get("/")
