@@ -1,0 +1,2 @@
+# Cloudflare Pages SPA fallback — keeps client-side routes (/app/*) working on reload
+/* /index.html 200
