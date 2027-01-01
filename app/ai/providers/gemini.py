@@ -6,9 +6,17 @@ import logging
 import time
 from typing import Any
 
-from google import genai
-from google.genai import types
-from google.genai.errors import APIError
+try:
+    from google import genai
+    from google.genai import types
+    from google.genai.errors import APIError
+
+    _HAS_GENAI_SDK = True
+except ImportError:  # pragma: no cover - Cloudflare Python Workers REST fallback
+    genai = None  # type: ignore[assignment]
+    types = None  # type: ignore[assignment]
+    APIError = Exception  # type: ignore[assignment,misc]
+    _HAS_GENAI_SDK = False
 
 from app.ai.base import (
     LLMCallRequest,
@@ -102,6 +110,11 @@ class GeminiProvider:
             raise LLMConfigError("GEMINI_API_KEY is not configured.")
 
         timeout_ms = max(1000, int(request.timeout_seconds * 1000))
+        wire_schema = sanitize_gemini_json_schema(request.response_schema.model_json_schema())
+
+        if not _HAS_GENAI_SDK:
+            return self._generate_structured_rest(request, wire_schema)
+
         client = genai.Client(
             api_key=self._api_key,
             http_options=types.HttpOptions(timeout=timeout_ms),
@@ -149,6 +162,61 @@ class GeminiProvider:
             raw_text=raw_text,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            provider=self.provider_name,
+            model=request.model,
+        )
+
+    def _generate_structured_rest(
+        self,
+        request: LLMCallRequest,
+        wire_schema: Any,
+    ) -> LLMCallResponse:
+        """Direct HTTPS Gemini REST fallback for Pyodide / Cloudflare Workers."""
+        import httpx
+
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{request.model}:generateContent?key={self._api_key}"
+        )
+        body: dict[str, Any] = {
+            "system_instruction": {"parts": [{"text": request.system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": request.user_content}]}],
+            "generationConfig": {
+                "temperature": request.temperature,
+                "maxOutputTokens": request.max_output_tokens,
+                "responseMimeType": "application/json",
+                "responseSchema": wire_schema,
+            },
+        }
+        started = time.perf_counter()
+        try:
+            with httpx.Client(timeout=request.timeout_seconds) as client:
+                resp = client.post(url, json=body)
+        except Exception as exc:
+            if _is_timeout_error(exc):
+                raise LLMTimeoutError() from exc
+            raise LLMTransientError("Temporary AI provider communication failure.") from exc
+
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        if resp.status_code == 429:
+            raise LLMRateLimitError()
+        if resp.status_code in {408, 504}:
+            raise LLMTimeoutError()
+        if resp.status_code >= 500:
+            raise LLMTransientError()
+        if resp.status_code >= 400:
+            raise LLMPermanentError("AI provider rejected the request.")
+
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+        raw_text = str(parts[0].get("text") or "") if parts else ""
+        usage = data.get("usageMetadata") or {}
+        return LLMCallResponse(
+            raw_text=raw_text,
+            input_tokens=int(usage.get("promptTokenCount") or 0),
+            output_tokens=int(usage.get("candidatesTokenCount") or 0),
             latency_ms=latency_ms,
             provider=self.provider_name,
             model=request.model,

@@ -74,8 +74,24 @@ try:
 
     class Default(WorkerEntrypoint):  # type: ignore[misc]
         async def fetch(self, request: Any) -> Any:
-            app = _build_app(self.env)
-            return await asgi.fetch(app, request, self.env)
+            try:
+                app = _build_app(self.env)
+                return await asgi.fetch(app, request, self.env)
+            except Exception as exc:
+                import json
+                import traceback
+                from workers import Response  # type: ignore[import-not-found]
+
+                payload = {
+                    "error": type(exc).__name__,
+                    "message": str(exc),
+                    "traceback": traceback.format_exc()[-1500:],
+                }
+                return Response(
+                    json.dumps(payload),
+                    status=500,
+                    headers={"content-type": "application/json"},
+                )
 
 except ImportError:
     # Allows importing/linting this module cleanly in standard local Python too.
