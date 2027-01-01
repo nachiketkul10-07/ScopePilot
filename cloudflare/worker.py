@@ -121,6 +121,23 @@ try:
                         diag["d1_table_count"] = count
                     except Exception as exc:
                         diag["d1_query_error"] = f"{type(exc).__name__}: {exc}"
+                    if "demo=1" in str(getattr(request, "url", "")):
+                        try:
+                            import traceback
+
+                            from app.api.v1.frontend_adapter import demo_login
+                            from app.config import get_settings
+
+                            with db_session.get_sessionmaker()() as s:
+                                out = demo_login(db=s, settings=get_settings())
+                            diag["demo_ok"] = True
+                            diag["demo_keys"] = sorted(out.keys()) if isinstance(out, dict) else type(out).__name__
+                        except Exception as exc:
+                            import traceback
+
+                            diag["demo_ok"] = False
+                            diag["demo_error"] = f"{type(exc).__name__}: {exc}"
+                            diag["demo_tb"] = traceback.format_exc()[-1000:]
                     return Response(
                         json.dumps(diag),
                         status=200,
