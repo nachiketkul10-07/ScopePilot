@@ -588,7 +588,48 @@ export function EvidenceReviewPage() {
                         </span>
                         {f.contradiction && <StatusBadge variant="contradiction" />}
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {f.severity && (
+                          <span
+                            title={f.severity_reason || 'Project impact severity'}
+                            className={`font-mono text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded border ${
+                              f.severity === 'high'
+                                ? 'bg-missing-bg text-missing-text border-missing-border'
+                                : f.severity === 'medium'
+                                  ? 'bg-unclear-bg text-unclear-text border-unclear-border'
+                                  : 'bg-slate-100 text-ink-muted border-line'
+                            }`}
+                          >
+                            sev:{f.severity}
+                          </span>
+                        )}
+                        {f.confidence && (
+                          <span
+                            title={f.confidence_reason || 'Evidence strength confidence'}
+                            className={`font-mono text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded border ${
+                              f.confidence === 'high'
+                                ? 'bg-confirmed-bg text-confirmed-text border-confirmed-border'
+                                : f.confidence === 'medium'
+                                  ? 'bg-teal-tint text-teal-dark border-teal-border'
+                                  : 'bg-slate-100 text-ink-muted border-line'
+                            }`}
+                          >
+                            conf:{f.confidence}
+                          </span>
+                        )}
+                        {(f.technical_specificity || []).map((ts) => (
+                          <span
+                            key={ts.term}
+                            title={ts.note}
+                            className={`font-mono text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
+                              ts.state === 'technically_validated'
+                                ? 'bg-confirmed-bg text-confirmed-text border-confirmed-border'
+                                : 'bg-unclear-bg text-unclear-text border-unclear-border'
+                            }`}
+                          >
+                            {ts.term}: {ts.state.replace(/_/g, ' ')}
+                          </span>
+                        ))}
                         <StatusBadge variant={f.status} />
                         {f.review_state !== 'suggested' && (
                           <StatusBadge variant={f.review_state} />

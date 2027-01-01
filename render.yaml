@@ -7,6 +7,8 @@ services:
     healthCheckPath: /health
     autoDeploy: true
     envVars:
+      # For persistent storage across redeploys, replace with your Neon Postgres URL:
+      # postgresql+psycopg://USER:PASSWORD@HOST/DBNAME?sslmode=require
       - key: DATABASE_URL
         value: sqlite:///./scopepilot.db
       - key: ALLOWED_ORIGINS

@@ -52,6 +52,9 @@ from app.services import pipeline as pipeline_service
 from app.services import projects as projects_service
 from app.services import requests as requests_service
 from app.services.quote_validator import locate_verbatim_quote, validate_finding_quotes
+from app.services.severity import assess_finding
+from app.services.technical_specificity import evaluate_technical_specificity
+from app.services.wde import WDEVariable, evaluate_workflow_divergence
 from app.services.workspace import WorkspaceContext
 
 router = APIRouter(tags=["frontend-adapter"])
@@ -382,6 +385,24 @@ def _serialize_finding(
             explanation = "Two passages in the request conflict and need clarification."
         elif finding.rejection_reason:
             explanation = finding.rejection_reason
+    assessment = assess_finding(
+        certainty=finding.certainty,
+        kind=m.get("frontend_type") or _kind_to_frontend_type(finding.kind),
+        has_valid_quote=bool(spans),
+        is_contradiction=is_contradiction,
+        validation_status=finding.validation_status,
+    )
+    tech_spec = [
+        {
+            "term": item.term,
+            "state": item.state,
+            "missing_details": item.missing_details,
+            "note": item.note,
+        }
+        for item in evaluate_technical_specificity(
+            f"{finding.statement} {' '.join(s['quote'] for s in spans)}"
+        )
+    ]
     return {
         "id": str(finding.id),
         "request_id": str(finding.project_id),
@@ -394,6 +415,12 @@ def _serialize_finding(
         "review_state": m.get("review_state") or _review_status_to_frontend(finding.review_status),
         "contradiction": is_contradiction,
         "contradiction_note": explanation if is_contradiction else None,
+        "severity": assessment.severity,
+        "confidence": assessment.confidence,
+        "severity_reason": assessment.severity_reason,
+        "confidence_reason": assessment.confidence_reason,
+        "low_priority_candidate": assessment.low_priority_candidate,
+        "technical_specificity": tech_spec,
         "fingerprint": finding.dedup_key[:16],
         "row_version": finding.version,
         "created_at": finding.created_at.isoformat(),
@@ -876,8 +903,39 @@ def _build_decisions_workspace(
     decisions_out = [decision for decision in decisions_out if decision["id"] in linked_decision_ids or decision["clarification_finding_ids"]]
     gaps = {f["id"] for f in findings if f["status"] in {"missing", "unclear"}}
     covered_gaps = {fid for decision in decisions_out for fid in decision["clarification_finding_ids"]}
-    open_blocking = sum(1 for d in decisions_out if d["review_state"] == "open")
-    valid_paths = min(WORKFLOW_CAP, max(1, 2 ** min(open_blocking, 3)))
+    # Bounded dynamic Workflow Divergence Engine (Doc Sec 02 Stage 6 & Sec 11)
+    wde_vars: list[WDEVariable] = []
+    for d in decisions_out:
+        if d["review_state"] in {"dismissed", "not_applicable"}:
+            continue
+        opt_keys = tuple(str(o.get("key") or "") for o in d.get("options") or [] if o.get("key"))
+        if not opt_keys:
+            continue
+        affected = tuple(str(name) for name in d.get("affected_deliverables") or [])
+        artifacts_map = {k: affected for k in opt_keys} if affected else None
+        resolved_val = str(d["answer"]) if d["review_state"] == "answered" and d.get("answer") else None
+        wde_vars.append(
+            WDEVariable(
+                key=str(d["code"]),
+                options=opt_keys,
+                resolved_value=resolved_val,
+                artifacts_by_option=artifacts_map,
+            )
+        )
+    wde_res = evaluate_workflow_divergence(
+        wde_vars,
+        base_artifacts=tuple(dl["name"] for dl in safe_core),
+        cap=WORKFLOW_CAP,
+    )
+    wde_summary = {
+        "abstained": wde_res.abstained,
+        "abstain_reason": wde_res.abstain_reason,
+        "total_combinations": wde_res.total_combinations,
+        "cap": wde_res.cap,
+        "safe_core": wde_res.safe_core,
+        "conditional_artifacts": wde_res.conditional_artifacts,
+    }
+    valid_paths = wde_res.total_combinations if not wde_res.abstained else WORKFLOW_CAP
 
     return {
         "request_id": str(project.id),
@@ -886,6 +944,7 @@ def _build_decisions_workspace(
         "pack_supported": project.profile_key == "ecommerce",
         "valid_workflow_count": valid_paths,
         "workflow_cap": WORKFLOW_CAP,
+        "wde_summary": wde_summary,
         "website_research": _project_meta(db, owner_id, project.id).get("website_research"),
         "decisions": decisions_out,
         "clarification_coverage": {"total": len(gaps), "covered": len(gaps & covered_gaps)},

@@ -47,6 +47,13 @@ export interface EvidenceSpan {
   is_valid: boolean;
 }
 
+export interface TechnicalSpecificityItem {
+  term: string;
+  state: 'mentioned' | 'underspecified' | 'technically_validated' | 'not_verified';
+  missing_details: string[];
+  note: string;
+}
+
 export interface Finding {
   id: string;
   request_id: string;
@@ -59,6 +66,12 @@ export interface Finding {
   review_state: 'suggested' | 'confirmed' | 'edited' | 'dismissed' | 'rejected';
   contradiction: boolean;
   contradiction_note: string | null;
+  severity?: 'high' | 'medium' | 'low';
+  confidence?: 'high' | 'medium' | 'low';
+  severity_reason?: string;
+  confidence_reason?: string;
+  low_priority_candidate?: boolean;
+  technical_specificity?: TechnicalSpecificityItem[];
   fingerprint: string;
   row_version: number;
   created_at: string;
@@ -120,6 +133,15 @@ export interface Dependency {
   effect_by_option: Record<string, { readiness?: string; note?: string }>;
 }
 
+export interface WDESummary {
+  abstained: boolean;
+  abstain_reason: string | null;
+  total_combinations: number;
+  cap: number;
+  safe_core: string[];
+  conditional_artifacts: string[];
+}
+
 export interface DecisionsWorkspace {
   clarification_coverage?: { total: number; covered: number };
   request_id: string;
@@ -128,6 +150,7 @@ export interface DecisionsWorkspace {
   pack_supported: boolean;
   valid_workflow_count: number;
   workflow_cap: number;
+  wde_summary?: WDESummary;
   website_research?: { category: string; status: string; sources: string[] } | null;
   decisions: Decision[];
   deliverables: Deliverable[];
