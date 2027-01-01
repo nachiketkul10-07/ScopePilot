@@ -1,13 +1,9 @@
-import { TrendingUp } from 'lucide-react';
+import { Minus, Plus, TrendingUp } from 'lucide-react';
 import {
   formatSignedDelta,
-  TSHIRT_HOURS,
   type ChangeEstimate,
   type ProjectEstimateConfig,
-  type TShirtSize,
 } from './estimator';
-
-const SIZES: TShirtSize[] = ['S', 'M', 'L', 'XL'];
 
 interface ChangeImpactEstimatorProps {
   kind: 'addition' | 'modification' | 'removal' | 'unchanged';
@@ -41,27 +37,18 @@ export function ChangeImpactEstimator({
         </span>
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <div className="inline-flex items-center rounded-lg border border-line bg-surface p-0.5">
-          {SIZES.map((sz) => {
-            const hrs = kind === 'removal' ? -TSHIRT_HOURS[sz] : TSHIRT_HOURS[sz];
-            const active = !estimate.custom && estimate.size === sz;
-            return (
-              <button
-                key={sz}
-                type="button"
-                disabled={disabled}
-                onClick={() => onChange({ size: sz, hours: hrs, custom: false })}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition-colors disabled:opacity-60 ${
-                  active ? 'bg-teal text-white' : 'text-ink-muted hover:text-navy'
-                }`}
-              >
-                {sz}
-              </button>
-            );
-          })}
-        </div>
-        <label className="inline-flex items-center gap-1 text-[10px] font-mono text-ink-muted">
+      <div className="inline-flex items-center gap-1">
+        <div className="inline-flex items-center rounded-lg border border-line bg-surface overflow-hidden focus-within:border-teal">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Decrease hours"
+            title="Decrease hours"
+            onClick={() => onChange({ ...estimate, hours: estimate.hours - 1, custom: true })}
+            className="w-6 h-6 inline-flex items-center justify-center border-r border-line bg-canvas text-ink-muted hover:text-navy hover:bg-surface transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
           <input
             type="number"
             disabled={disabled}
@@ -71,10 +58,20 @@ export function ChangeImpactEstimator({
             onChange={(e) =>
               onChange({ ...estimate, hours: Number(e.target.value) || 0, custom: true })
             }
-            className="w-14 h-6 px-1.5 rounded border border-line bg-surface text-navy text-[10px] font-mono text-center disabled:opacity-60"
+            className="w-14 h-6 px-1.5 bg-surface text-navy text-[10px] font-mono text-center focus:outline-none disabled:opacity-60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
           />
-          <span>h</span>
-        </label>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Increase hours"
+            title="Increase hours"
+            onClick={() => onChange({ ...estimate, hours: estimate.hours + 1, custom: true })}
+            className="w-6 h-6 inline-flex items-center justify-center border-l border-line bg-canvas text-ink-muted hover:text-navy hover:bg-surface transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+        <span className="text-[10px] font-mono text-ink-muted">h</span>
       </div>
     </div>
   );

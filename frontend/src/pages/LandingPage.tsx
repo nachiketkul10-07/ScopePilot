@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'framer-motion';
 import { ArrowRight, ChevronDown, Pause, Play, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { HeroIntroSection } from '../components/landing/HeroIntroSection';
 import type { SpeakerId, SpeakingState } from '../components/landing/ScopePilot3DStage';
+import { StorySideNarrative, type StorySceneId } from '../components/landing/StorySideNarrative';
 
 type ClipKey = 'intro' | 'maya' | 'rohan' | 'kabir' | 'sam' | 'sam_evidence' | 'sam_decision' | 'sam_baseline' | 'outro';
 
@@ -54,6 +56,8 @@ export function LandingPage() {
 
   // Only update React state across coarse threshold crossings -> ZERO scroll lag!
   const [phase, setPhase] = useState<'intro' | 'gate' | 'reveal'>('intro');
+  const [storyScene, setStoryScene] = useState<StorySceneId>(1);
+  const [storyStep, setStoryStep] = useState<1 | 2 | 3>(1);
   const [showIncomingMsg, setShowIncomingMsg] = useState(true);
   const [decisionResolved, setDecisionResolved] = useState(false);
   const [decisionOption, setDecisionOption] = useState<'on_submit' | 'after_approval'>('on_submit');
@@ -376,7 +380,9 @@ export function LandingPage() {
 
     const fromTop = progressRef.current < 0.22 || progressRef.current >= 0.9;
     if (fromTop) {
-      if (!(await smoothScrollToProgress(0, progressRef.current > 0.05 ? 900 : 10, runId))) return;
+      const trackTop = storyTrackRef.current?.offsetTop ?? 0;
+      const distToStoryStart = Math.abs(window.scrollY - trackTop);
+      if (!(await smoothScrollToProgress(0, distToStoryStart > 24 ? 1050 : progressRef.current > 0.05 ? 900 : 10, runId))) return;
       if (!(await playClipAsync('intro', runId))) return;
       if (!(await waitMs(80, runId))) return;
       if (!(await playClipAsync('maya', runId))) return;
@@ -535,10 +541,34 @@ export function LandingPage() {
 
       if (v >= 0.84) {
         setPhase((prev) => (prev === 'reveal' ? prev : 'reveal'));
+        setStoryScene((prev) => (prev === 6 ? prev : 6));
+        setStoryStep((prev) => (prev === 3 ? prev : 3));
+      } else if (v >= 0.70) {
+        setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
+        setStoryScene((prev) => (prev === 5 ? prev : 5));
+        setStoryStep((prev) => (prev === 3 ? prev : 3));
       } else if (v >= 0.53 && v <= 0.67) {
         setPhase((prev) => (prev === 'gate' ? prev : 'gate'));
+        setStoryScene((prev) => (prev === 4 ? prev : 4));
+        setStoryStep((prev) => (prev === 3 ? prev : 3));
+      } else if (v >= 0.35) {
+        setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
+        setStoryScene((prev) => (prev === 4 ? prev : 4));
+        const nextStep: 1 | 2 | 3 = v >= 0.52 ? 3 : v >= 0.41 ? 2 : 1;
+        setStoryStep((prev) => (prev === nextStep ? prev : nextStep));
+      } else if (v >= 0.24) {
+        setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
+        setStoryScene((prev) => (prev === 3 ? prev : 3));
+        setStoryStep((prev) => (prev === 1 ? prev : 1));
+      } else if (v >= 0.08) {
+        setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
+        setStoryScene((prev) => (prev === 2 ? prev : 2));
+        const nextStep: 1 | 2 | 3 = v >= 0.18 ? 3 : v >= 0.13 ? 2 : 1;
+        setStoryStep((prev) => (prev === nextStep ? prev : nextStep));
       } else {
         setPhase((prev) => (prev === 'intro' ? prev : 'intro'));
+        setStoryScene((prev) => (prev === 1 ? prev : 1));
+        setStoryStep((prev) => (prev === 1 ? prev : 1));
       }
     });
   }, [scrollYProgress]);
@@ -554,6 +584,12 @@ export function LandingPage() {
   };
   const endDrag = () => {
     draggingRef.current = false;
+  };
+
+  const scrollToStory = () => {
+    const track = storyTrackRef.current;
+    if (!track) return;
+    track.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -625,6 +661,9 @@ export function LandingPage() {
         </div>
       </header>
 
+      {/* Friendly editorial 3D hero section leading smoothly into the existing 3D story */}
+      <HeroIntroSection onScrollToStory={scrollToStory} />
+
       {/* FULL-PAGE, SILKY-FAST 3D STUDIO SCROLL */}
       <section
         ref={storyTrackRef}
@@ -646,6 +685,9 @@ export function LandingPage() {
               SCOPEPILOT
             </span>
           </div>
+
+          {/* Synchronized side-text narrative explaining every existing scene */}
+          <StorySideNarrative scene={storyScene} step={storyStep} />
 
           {/* Centered full-viewport 3D canvas */}
           <div className="absolute inset-0">

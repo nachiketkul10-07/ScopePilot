@@ -371,8 +371,11 @@ export function ProjectBriefPage() {
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
                 rows={2}
-                className="w-full p-3 rounded-xl border border-line bg-canvas text-sm text-navy font-medium focus:bg-white focus:border-teal"
+                className="print:hidden w-full p-3 rounded-xl border border-line bg-canvas text-sm text-navy font-medium focus:bg-white focus:border-teal"
               />
+              <div className="hidden print:block w-full p-3 rounded-xl border border-line bg-canvas text-sm text-navy font-medium leading-relaxed whitespace-pre-wrap break-words">
+                {objective || 'No objective provided.'}
+              </div>
             </div>
 
             {/* Confirmed Requirements */}
@@ -452,8 +455,11 @@ export function ProjectBriefPage() {
                   onChange={(e) => setConstraintsText(e.target.value)}
                   rows={5}
                   placeholder="No constraints identified yet"
-                  className="w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy focus:bg-white focus:border-teal"
+                  className="print:hidden w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy focus:bg-white focus:border-teal"
                 />
+                <div className="hidden print:block w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy whitespace-pre-wrap break-words">
+                  {constraintsText.trim() ? constraintsText : 'No constraints identified yet'}
+                </div>
                 {brief.constraints.length > 0 && <p className="text-[11px] text-ink-muted mt-2">Supporting evidence</p>}
                 <ul className="space-y-1.5 text-xs text-ink mt-1">
                   {brief.constraints.map((c) => (
@@ -481,8 +487,11 @@ export function ProjectBriefPage() {
                 value={assumptionsText}
                 onChange={(e) => setAssumptionsText(e.target.value)}
                 rows={3}
-                className="w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy focus:bg-white focus:border-teal"
+                className="print:hidden w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy focus:bg-white focus:border-teal"
               />
+              <div className="hidden print:block w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy whitespace-pre-wrap break-words">
+                {assumptionsText.trim() ? assumptionsText : 'No assumptions recorded.'}
+              </div>
             </div>
 
             {/* Editable Acceptance Criteria (Given-When-Then) */}
@@ -511,7 +520,7 @@ export function ProjectBriefPage() {
                   return (
                     <div
                       key={`${ac.finding_code || 'custom'}-${idx}`}
-                      className={`p-3.5 rounded-xl border text-xs flex flex-col gap-2 ${
+                      className={`print:break-inside-avoid p-3.5 rounded-xl border text-xs flex flex-col gap-2 ${
                         status === 'confirmed'
                           ? 'bg-canvas border-line'
                           : 'bg-unclear-bg/35 border-unclear-border'
@@ -549,35 +558,44 @@ export function ProjectBriefPage() {
                       </div>
 
                       <div className="grid grid-cols-1 gap-1.5">
-                        <label className="flex items-center gap-2">
-                          <span className="w-12 font-semibold text-navy shrink-0">Given</span>
+                        <label className="flex items-start gap-2">
+                          <span className="w-12 pt-1.5 font-semibold text-navy shrink-0">Given</span>
                           <input
                             type="text"
                             value={ac.given_text}
                             onChange={(e) => updateCriterion(idx, 'given_text', e.target.value)}
                             placeholder="Precondition (or To be confirmed)"
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                            className="print:hidden flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
                           />
+                          <div className="hidden print:block flex-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-navy leading-relaxed whitespace-pre-wrap break-words">
+                            {ac.given_text || 'To be confirmed'}
+                          </div>
                         </label>
-                        <label className="flex items-center gap-2">
-                          <span className="w-12 font-semibold text-navy shrink-0">When</span>
+                        <label className="flex items-start gap-2">
+                          <span className="w-12 pt-1.5 font-semibold text-navy shrink-0">When</span>
                           <input
                             type="text"
                             value={ac.when_text}
                             onChange={(e) => updateCriterion(idx, 'when_text', e.target.value)}
                             placeholder="User or system action"
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                            className="print:hidden flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
                           />
+                          <div className="hidden print:block flex-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-navy leading-relaxed whitespace-pre-wrap break-words">
+                            {ac.when_text || 'To be confirmed'}
+                          </div>
                         </label>
-                        <label className="flex items-center gap-2">
-                          <span className="w-12 font-semibold text-navy shrink-0">Then</span>
+                        <label className="flex items-start gap-2">
+                          <span className="w-12 pt-1.5 font-semibold text-navy shrink-0">Then</span>
                           <input
                             type="text"
                             value={ac.then_text}
                             onChange={(e) => updateCriterion(idx, 'then_text', e.target.value)}
                             placeholder="Expected outcome (or To be confirmed)"
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
+                            className="print:hidden flex-1 h-8 px-2.5 rounded-lg border border-line bg-surface text-xs text-navy focus:border-teal"
                           />
+                          <div className="hidden print:block flex-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-navy leading-relaxed whitespace-pre-wrap break-words">
+                            {ac.then_text || 'To be confirmed'}
+                          </div>
                         </label>
                       </div>
                     </div>

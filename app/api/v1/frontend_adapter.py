@@ -456,20 +456,24 @@ def _ensure_work_items_for_decisions(
     owner_id: uuid.UUID,
     project: Project,
     excluded_decision_ids: set[uuid.UUID] | None = None,
+    prefetched_decisions: list[Decision] | None = None,
 ) -> None:
     """Idempotently materialize WorkItem + DecisionWorkItemLink rows from real decisions."""
     if excluded_decision_ids is None:
         excluded_decision_ids = decision_ids_using_rejected_evidence(
             db, owner_id=owner_id, project_id=project.id
         )
-    dec_rows = db.execute(
-        select(Decision).where(
-            Decision.owner_id == owner_id,
-            Decision.project_id == project.id,
-            Decision.validation_status == "accepted",
-            Decision.id.not_in(excluded_decision_ids),
-        )
-    ).scalars().all()
+    if prefetched_decisions is not None:
+        dec_rows = [d for d in prefetched_decisions if d.id not in excluded_decision_ids]
+    else:
+        dec_rows = db.execute(
+            select(Decision).where(
+                Decision.owner_id == owner_id,
+                Decision.project_id == project.id,
+                Decision.validation_status == "accepted",
+                Decision.id.not_in(excluded_decision_ids),
+            )
+        ).scalars().all()
     existing_wis = db.execute(
         select(WorkItem).where(WorkItem.owner_id == owner_id, WorkItem.project_id == project.id)
     ).scalars().all()
@@ -531,9 +535,17 @@ def _ensure_work_items_for_decisions(
         db.commit()
 
 
-def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, project: Project) -> bool:
+def _ensure_gap_questions_and_core_work(
+    db: Session,
+    owner_id: uuid.UUID,
+    project: Project,
+    *,
+    excluded: set[uuid.UUID] | None = None,
+    prefetched_req: ClientRequest | None = None,
+    prefetched_decisions: list[Decision] | None = None,
+) -> bool:
     """Fill gaps left by CDD without repeating existing questions or inventing quotes."""
-    req = _get_initial_request(db, owner_id, project.id)
+    req = prefetched_req if prefetched_req is not None else _get_initial_request(db, owner_id, project.id)
     if req is None:
         return False
     booking = bool(re.search(r"\b(?:booking|booked|schedul\w*|appointment\w*)\b|\bbook\s+(?:an?|their|your|a time)\b", req.raw_text, re.I))
@@ -542,11 +554,16 @@ def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, projec
         Finding.validation_status == "accepted",
         Finding.review_status != "rejected",
     ).options(selectinload(Finding.quotes))).all()
-    decisions = db.scalars(select(Decision).where(
-        Decision.owner_id == owner_id, Decision.project_id == project.id,
-        Decision.validation_status == "accepted",
-    )).all()
-    excluded = decision_ids_using_rejected_evidence(db, owner_id=owner_id, project_id=project.id)
+    decisions = (
+        prefetched_decisions
+        if prefetched_decisions is not None
+        else db.scalars(select(Decision).where(
+            Decision.owner_id == owner_id, Decision.project_id == project.id,
+            Decision.validation_status == "accepted",
+        )).all()
+    )
+    if excluded is None:
+        excluded = decision_ids_using_rejected_evidence(db, owner_id=owner_id, project_id=project.id)
     covered = {decision_topic(d.decision_text) for d in decisions if d.id not in excluded}
     existing_by_key = {d.dedup_key: d for d in decisions}
     existing_questions = {d.decision_text.strip().casefold() for d in decisions if d.id not in excluded and d.affected_labels_json}
@@ -660,12 +677,41 @@ def _build_decisions_workspace(
     owner_id: uuid.UUID,
     project: Project,
     all_findings: list[dict[str, Any]] | None = None,
+    *,
+    project_meta: dict[str, Any] | None = None,
+    prefetched_req: ClientRequest | None = None,
 ) -> dict[str, Any]:
-    booking = _ensure_gap_questions_and_core_work(db, owner_id, project)
     excluded_decisions = decision_ids_using_rejected_evidence(
         db, owner_id=owner_id, project_id=project.id
     )
-    _ensure_work_items_for_decisions(db, owner_id, project, excluded_decisions)
+    dec_rows = (
+        db.execute(
+            select(Decision)
+            .options(selectinload(Decision.triggers))
+            .where(
+                Decision.owner_id == owner_id,
+                Decision.project_id == project.id,
+                Decision.validation_status == "accepted",
+            )
+            .order_by(Decision.blocking.desc(), Decision.created_at.asc())
+        )
+        .scalars()
+        .all()
+    )
+    booking = _ensure_gap_questions_and_core_work(
+        db,
+        owner_id,
+        project,
+        excluded=excluded_decisions,
+        prefetched_req=prefetched_req,
+        prefetched_decisions=list(dec_rows),
+    )
+    _ensure_work_items_for_decisions(
+        db,
+        owner_id,
+        project,
+        excluded_decisions,
+    )
     source_findings = (
         all_findings
         if all_findings is not None
@@ -675,6 +721,7 @@ def _build_decisions_workspace(
         f for f in source_findings
         if f["review_state"] not in {"rejected", "dismissed"}
     ]
+    # Re-fetch decisions only when new gap rows may have been flushed.
     dec_rows = (
         db.execute(
             select(Decision)
@@ -918,14 +965,24 @@ def _build_decisions_workspace(
         if not opt_keys:
             continue
         affected = tuple(str(name) for name in d.get("affected_deliverables") or [])
-        artifacts_map = {k: affected for k in opt_keys} if affected else None
+        artifacts_map: dict[str, tuple[str, ...]] = {}
+        for o in d.get("options") or []:
+            k = str(o.get("key") or "")
+            lbl = str(o.get("label") or "").strip()
+            if not k:
+                continue
+            if affected and len(opt_keys) > 1 and lbl:
+                # Each option produces its own option-specific artifact variant until resolved.
+                artifacts_map[k] = tuple(f"{name}: {lbl}" for name in affected)
+            elif affected:
+                artifacts_map[k] = affected
         resolved_val = str(d["answer"]) if d["review_state"] == "answered" and d.get("answer") else None
         wde_vars.append(
             WDEVariable(
                 key=str(d["code"]),
                 options=opt_keys,
                 resolved_value=resolved_val,
-                artifacts_by_option=artifacts_map,
+                artifacts_by_option=artifacts_map or None,
             )
         )
     wde_res = evaluate_workflow_divergence(
@@ -951,7 +1008,9 @@ def _build_decisions_workspace(
         "valid_workflow_count": valid_paths,
         "workflow_cap": WORKFLOW_CAP,
         "wde_summary": wde_summary,
-        "website_research": _project_meta(db, owner_id, project.id).get("website_research"),
+        "website_research": (
+            project_meta if project_meta is not None else _project_meta(db, owner_id, project.id)
+        ).get("website_research"),
         "decisions": decisions_out,
         "clarification_coverage": {"total": len(gaps), "covered": len(gaps & covered_gaps)},
         "deliverables": deliverables_out,
@@ -968,6 +1027,8 @@ def _list_project_changes(
     project: Project,
 ) -> list[dict[str, Any]]:
     analyses = changes_service.list_change_analyses(db, owner_id=owner_id, project_id=project.id)
+    if not analyses:
+        return []
     meta_map = _latest_entity_metadata(db, owner_id, project.id, "change_meta")
     ws = _build_decisions_workspace(db, owner_id, project)
     req_map = {
@@ -1107,22 +1168,96 @@ def _serialize_request_summary(
     owner_id: uuid.UUID,
     project: Project,
 ) -> dict[str, Any]:
+    """Read-only summary serializer — performs zero database writes."""
     req = _get_initial_request(db, owner_id, project.id)
     meta = _project_meta(db, owner_id, project.id)
     findings = _list_project_findings(db, owner_id, project.id)
-    ws = _build_decisions_workspace(db, owner_id, project, all_findings=findings)
-    changes = _list_project_changes(db, owner_id, project)
+    analyses = changes_service.list_change_analyses(db, owner_id=owner_id, project_id=project.id)
+    scope_changes_count = 0
+    pending_changes_count = 0
+    if analyses:
+        change_items = [item for a in analyses for item in a.items]
+        scope_changes_count = len(change_items)
+        pending_changes_count = sum(
+            1
+            for item in change_items
+            if item.decision_status == "pending" and item.change_kind != "no_change"
+        )
     latest_bl = baselines_service.get_latest_baseline(db, owner_id=owner_id, project_id=project.id)
+
+    excluded_decisions = decision_ids_using_rejected_evidence(
+        db, owner_id=owner_id, project_id=project.id
+    )
+    dec_rows = db.execute(
+        select(
+            Decision.id,
+            Decision.status,
+            Decision.selected_answer,
+            Decision.dedup_key,
+        ).where(
+            Decision.owner_id == owner_id,
+            Decision.project_id == project.id,
+            Decision.validation_status == "accepted",
+        )
+    ).all()
+    dec_by_id = {row.id: row for row in dec_rows if row.id not in excluded_decisions}
+
+    wi_views = deps_service.list_work_items_with_status(
+        db,
+        owner_id=owner_id,
+        project_id=project.id,
+        excluded_decision_ids=excluded_decisions,
+        group_equivalent_titles=True,
+    )
+    linked_decision_ids: set[uuid.UUID] = set()
+    safe_count = 0
+    on_hold_count = 0
+    conditional_count = 0
+    for view in wi_views:
+        active_links = [
+            lv
+            for lv in view.links
+            if lv.review_status != "rejected" and lv.decision_id in dec_by_id
+        ]
+        for lv in active_links:
+            linked_decision_ids.add(lv.decision_id)
+        if view.computed_status == "on_hold":
+            readiness = "on_hold"
+        elif view.computed_status == "safe_to_start":
+            readiness = "safe"
+        else:
+            readiness = "conditional"
+        if readiness == "safe":
+            resolved_choices = list(
+                dict.fromkeys(
+                    ans
+                    for lv in active_links
+                    if dec_by_id[lv.decision_id].status == "resolved"
+                    and (ans := dec_by_id[lv.decision_id].selected_answer)
+                )
+            )
+            if conflicting_size_answers(view.title, resolved_choices):
+                readiness = "conditional"
+        if readiness == "safe":
+            safe_count += 1
+        elif readiness == "on_hold":
+            on_hold_count += 1
+        else:
+            conditional_count += 1
+
+    # Include linked decisions plus active gap-clarification decisions.
+    visible_decs = [
+        row
+        for did, row in dec_by_id.items()
+        if did in linked_decision_ids or str(row.dedup_key or "").startswith("gap:")
+    ]
+    open_decs = sum(1 for row in visible_decs if row.status not in {"resolved", "dismissed"})
 
     confirmed = sum(
         1 for f in findings if _is_confirmed_requirement(f)
     )
     unclear = sum(1 for f in findings if f["status"] == "unclear")
     missing = sum(1 for f in findings if f["status"] == "missing")
-    open_decs = sum(1 for d in ws["decisions"] if d["review_state"] == "open")
-    pending_changes = sum(
-        1 for c in changes if c["verdict"] == "proposed" and c["kind"] != "unchanged"
-    )
 
     return {
         "id": str(project.id),
@@ -1142,12 +1277,12 @@ def _serialize_request_summary(
             "unclear": unclear,
             "missing": missing,
             "open_decisions": open_decs,
-            "decisions_total": len(ws["decisions"]),
-            "safe_deliverables": len(ws["safe_core"]),
-            "blocked_deliverables": len(ws["on_hold"]),
-            "conditional_deliverables": len(ws["conditional"]),
-            "scope_changes": len(changes),
-            "pending_changes": pending_changes,
+            "decisions_total": len(visible_decs),
+            "safe_deliverables": safe_count,
+            "blocked_deliverables": on_hold_count,
+            "conditional_deliverables": conditional_count,
+            "scope_changes": scope_changes_count,
+            "pending_changes": pending_changes_count,
         },
     }
 
@@ -1547,6 +1682,8 @@ def _seed_demo_project(db: Session, owner_id: uuid.UUID, settings: Settings) -> 
         sha256=digest,
     )
     _run_deterministic_extraction(db, owner_id=owner_id, project=project, req=req, job_id=None)
+    _ensure_gap_questions_and_core_work(db, owner_id, project, prefetched_req=req)
+    _ensure_work_items_for_decisions(db, owner_id, project)
 
     audit_service.record_event(
         db,
@@ -2093,7 +2230,13 @@ def _build_brief_data(
     ws = (
         decisions_ws
         if decisions_ws is not None
-        else _build_decisions_workspace(db, owner_id, project, all_findings=findings)
+        else _build_decisions_workspace(
+            db,
+            owner_id,
+            project,
+            all_findings=findings,
+            project_meta=meta,
+        )
     )
     latest_bl = baselines_service.get_latest_baseline(db, owner_id=owner_id, project_id=project.id)
     draft = db.execute(

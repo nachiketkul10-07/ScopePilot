@@ -1,5 +1,5 @@
 import { AuthPage } from './pages/AuthPage';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { CustomCursor } from './components/CustomCursor';
 import { WorkspaceProvider } from './context/WorkspaceContext';
@@ -14,10 +14,12 @@ import { VersionHistoryPage } from './pages/VersionHistoryPage';
 import { AlignmentPage } from './pages/AlignmentPage';
 import { ClientAlignPage } from './pages/ClientAlignPage';
 
-function WorkspaceLayout({ children }: { children: React.ReactNode }) {
+function WorkspaceLayout() {
   return (
     <WorkspaceProvider>
-      <AppShell>{children}</AppShell>
+      <AppShell>
+        <Outlet />
+      </AppShell>
     </WorkspaceProvider>
   );
 }
@@ -31,71 +33,19 @@ export function App() {
         <Route path="/register" element={<AuthPage register />} />
         <Route path="/align/:token" element={<ClientAlignPage />} />
         <Route path="/" element={<LandingPage />} />
-        <Route
-          path="/app/overview"
-          element={
-            <WorkspaceLayout>
-              <OverviewPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/new"
-          element={
-            <WorkspaceLayout>
-              <NewAnalysisPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/evidence"
-          element={
-            <WorkspaceLayout>
-              <EvidenceReviewPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/decisions"
-          element={
-            <WorkspaceLayout>
-              <DecisionWorkspacePage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/brief"
-          element={
-            <WorkspaceLayout>
-              <ProjectBriefPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/compare"
-          element={
-            <WorkspaceLayout>
-              <ScopeComparisonPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/versions"
-          element={
-            <WorkspaceLayout>
-              <VersionHistoryPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route
-          path="/app/align"
-          element={
-            <WorkspaceLayout>
-              <AlignmentPage />
-            </WorkspaceLayout>
-          }
-        />
-        <Route path="/app" element={<Navigate to="/app/overview" replace />} />
+
+        <Route path="/app" element={<WorkspaceLayout />}>
+          <Route index element={<Navigate to="overview" replace />} />
+          <Route path="overview" element={<OverviewPage />} />
+          <Route path="new" element={<NewAnalysisPage />} />
+          <Route path="evidence" element={<EvidenceReviewPage />} />
+          <Route path="decisions" element={<DecisionWorkspacePage />} />
+          <Route path="brief" element={<ProjectBriefPage />} />
+          <Route path="compare" element={<ScopeComparisonPage />} />
+          <Route path="versions" element={<VersionHistoryPage />} />
+          <Route path="align" element={<AlignmentPage />} />
+        </Route>
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
