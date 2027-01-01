@@ -55,10 +55,10 @@ export function HeroIntroSection({ onScrollToStory }: { onScrollToStory: () => v
         className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
       >
         <span
-          className="outline-watermark text-[18vw] font-extrabold tracking-[-0.04em] whitespace-nowrap select-none opacity-75"
+          className="outline-watermark text-[16vw] font-extrabold tracking-[-0.04em] whitespace-nowrap select-none"
           style={{ fontFamily: '"Plus Jakarta Sans", Inter, sans-serif' }}
         >
-          CLARITY
+          SCOPEPILOT
         </span>
       </motion.div>
 
@@ -162,12 +162,6 @@ export function HeroIntroSection({ onScrollToStory }: { onScrollToStory: () => v
             className="lg:col-span-6 relative flex items-center justify-center"
           >
             <div className="relative w-full max-w-[560px] h-[360px] sm:h-[460px] lg:h-[520px]">
-              {/* Soft subtle editorial corner crop marks framing the 3D showcase */}
-              <div className="crop-frame absolute inset-2 sm:inset-4 rounded-3xl pointer-events-none opacity-65">
-                <span className="crop-corner-bl" aria-hidden="true" />
-                <span className="crop-corner-br" aria-hidden="true" />
-              </div>
-
               {/* 3D Canvas */}
               <div className="relative z-10 w-full h-full">
                 <Suspense

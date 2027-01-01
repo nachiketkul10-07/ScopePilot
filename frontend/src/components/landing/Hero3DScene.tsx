@@ -237,6 +237,7 @@ export function Hero3DScene() {
       new THREE.MeshBasicMaterial({ map: backdropGlowTex, transparent: true, depthWrite: false }),
     );
     backdropGlow.position.set(0, 1.15, -1.6);
+    backdropGlow.visible = false;
     diorama.add(backdropGlow);
 
     // Soft contact shadow directly under the pedestal
@@ -530,11 +531,11 @@ export function Hero3DScene() {
     const observer =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
-            ([entry]) => {
-              isVisible = entry.isIntersecting;
-            },
-            { threshold: 0.02 },
-          )
+          ([entry]) => {
+            isVisible = entry.isIntersecting;
+          },
+          { threshold: 0.02 },
+        )
         : null;
     observer?.observe(container);
 
