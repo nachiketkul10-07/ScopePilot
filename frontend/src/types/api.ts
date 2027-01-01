@@ -336,10 +336,26 @@ export interface AlignmentQuestion {
   resolution: AlignmentResolution | null;
 }
 
+export interface QuestionPackSection {
+  key: 'frontend' | 'payments' | 'services' | 'auth' | 'operations' | 'general';
+  label: string;
+  count: number;
+}
+
+export interface QuestionPackGate {
+  key: 'payments' | 'accounts' | 'integrations' | 'delivery' | 'mobile';
+  label: string;
+  description: string;
+  count: number;
+}
+
 export interface QuestionPackItem {
   id: string;
   code: string;
   group: 'must_answer' | 'conflict' | 'can_confirm_later';
+  category?: QuestionPackSection['key'];
+  category_label?: string;
+  gate_key?: QuestionPackGate['key'] | null;
   question: string;
   why_it_matters: string;
   options: AlignmentOption[];
@@ -349,6 +365,8 @@ export interface QuestionPackItem {
 
 export interface QuestionPackResponse {
   questions: QuestionPackItem[];
+  sections?: QuestionPackSection[];
+  gates?: QuestionPackGate[];
   counts: {
     total: number;
     must_answer: number;

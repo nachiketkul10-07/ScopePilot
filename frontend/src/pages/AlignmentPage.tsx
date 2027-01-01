@@ -13,7 +13,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AlignmentQuestion, AlignmentSession, QuestionPackItem } from '../types/api';
+import type {
+  AlignmentQuestion,
+  AlignmentSession,
+  QuestionPackGate,
+  QuestionPackItem,
+  QuestionPackSection,
+} from '../types/api';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
 
@@ -56,6 +62,11 @@ export function AlignmentPage() {
   const { activeRequest, pushToast } = useWorkspace();
   const [session, setSession] = useState<AlignmentSession | null>(null);
   const [pack, setPack] = useState<QuestionPackItem[]>([]);
+  const [sections, setSections] = useState<QuestionPackSection[]>([]);
+  const [gates, setGates] = useState<QuestionPackGate[]>([]);
+  const [disabledGates, setDisabledGates] = useState<string[]>([]);
+  const [activeSection, setActiveSection] = useState<string>('all');
+  const [showSkipped, setShowSkipped] = useState(false);
   const [selectedPackIds, setSelectedPackIds] = useState<string[]>([]);
   const [copiedPack, setCopiedPack] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -72,10 +83,16 @@ export function AlignmentPage() {
     try {
       const [res, packRes] = await Promise.all([
         api.getAlignment(activeRequest.id),
-        api.getQuestionPack(activeRequest.id).catch(() => ({ questions: [] as QuestionPackItem[] })),
+        api.getQuestionPack(activeRequest.id).catch(() => ({
+          questions: [] as QuestionPackItem[],
+          sections: [] as QuestionPackSection[],
+          gates: [] as QuestionPackGate[],
+        })),
       ]);
       setSession(res.session);
       setPack(packRes.questions);
+      setSections(packRes.sections || []);
+      setGates(packRes.gates || []);
       setSelectedPackIds((prev) =>
         prev.length > 0
           ? prev.filter((id) => packRes.questions.some((q) => q.id === id))
@@ -130,28 +147,48 @@ export function AlignmentPage() {
     setSelectedPackIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const isGateHidden = (item: QuestionPackItem) =>
+    Boolean(item.gate_key && disabledGates.includes(item.gate_key));
+
+  const toggleGate = (gateKey: string) => {
+    setDisabledGates((prev) => {
+      const turningOff = !prev.includes(gateKey);
+      if (turningOff) {
+        // Automatically deselect questions hidden by this turned-off module gate.
+        const hiddenIds = new Set(pack.filter((q) => q.gate_key === gateKey).map((q) => q.id));
+        setSelectedPackIds((ids) => ids.filter((id) => !hiddenIds.has(id)));
+        return [...prev, gateKey];
+      }
+      return prev.filter((k) => k !== gateKey);
+    });
+  };
+
+  const activePack = pack.filter((q) => !isGateHidden(q));
+  const skippedCount = pack.length - activePack.length;
+  const visiblePack = (showSkipped ? pack : activePack).filter(
+    (q) => activeSection === 'all' || (q.category || 'general') === activeSection,
+  );
+
   const copyClientMessage = async () => {
-    const chosen = pack.filter((q) => selectedPackIds.includes(q.id));
+    const chosen = activePack.filter((q) => selectedPackIds.includes(q.id));
     if (chosen.length === 0) {
-      pushToast('error', 'Select at least one question to copy.');
+      pushToast('error', 'Select at least one active question to copy.');
       return;
     }
-    const groups: { key: QuestionPackItem['group']; heading: string }[] = [
-      { key: 'must_answer', heading: '1) Must answer before we start' },
-      { key: 'conflict', heading: '2) Conflicts to clarify' },
-      { key: 'can_confirm_later', heading: '3) Details we can confirm later' },
-    ];
+    const sectionOrder = sections.length > 0
+      ? sections
+      : [{ key: 'general' as const, label: 'Scope & Content', count: chosen.length }];
     const lines: string[] = [
       `Hi! Before we finalize the scope for "${activeRequest?.title || 'your project'}", could you confirm these points?`,
       '',
     ];
-    for (const g of groups) {
-      const items = chosen.filter((q) => q.group === g.key);
+    for (const sec of sectionOrder) {
+      const items = chosen.filter((q) => (q.category || 'general') === sec.key);
       if (items.length === 0) continue;
-      lines.push(g.heading);
+      lines.push(`--- ${sec.label} ---`);
       items.forEach((item, i) => {
         lines.push(`  ${i + 1}. [${item.code}] ${item.question}`);
-        if (item.options.length > 0 && g.key === 'must_answer') {
+        if (item.options.length > 0 && item.group === 'must_answer') {
           lines.push(`     Options: ${item.options.map((o) => o.label).join(' / ')}`);
         }
       });
@@ -161,7 +198,7 @@ export function AlignmentPage() {
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopiedPack(true);
-      pushToast('success', `Copied ${chosen.length} grouped question(s) for WhatsApp / Email!`);
+      pushToast('success', `Copied ${chosen.length} section-grouped question(s) for WhatsApp / Email!`);
       window.setTimeout(() => setCopiedPack(false), 2000);
     } catch {
       pushToast('error', 'Could not access clipboard.');
@@ -538,26 +575,26 @@ export function AlignmentPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-navy">
-                Client Question Pack ({pack.length} deduplicated open items)
+                Client Question Pack ({activePack.length} active of {pack.length} deduplicated)
               </h2>
               <p className="text-xs text-ink-muted mt-0.5">
-                Keep sealed links focused on up to 3 questions per wave — or copy any batch directly for WhatsApp / Email.
+                Turn off modules not in scope to skip follow-up questions automatically, or browse section-wise.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSelectedPackIds(pack.filter((q) => q.wave === 1).map((q) => q.id))}
+                onClick={() => setSelectedPackIds(activePack.filter((q) => q.wave === 1).map((q) => q.id))}
                 className="h-8 px-2.5 rounded-lg border border-line bg-canvas text-[11px] font-semibold text-navy hover:border-teal"
               >
                 Wave 1 (Top 3)
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedPackIds(pack.map((q) => q.id))}
+                onClick={() => setSelectedPackIds(activePack.map((q) => q.id))}
                 className="h-8 px-2.5 rounded-lg border border-line bg-canvas text-[11px] font-semibold text-navy hover:border-teal"
               >
-                Select All
+                Select All Active
               </button>
               <button
                 type="button"
@@ -569,51 +606,153 @@ export function AlignmentPage() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 max-h-96 overflow-y-auto pr-1">
-            {(
-              [
-                ['must_answer', 'Must answer before we start'],
-                ['conflict', 'Conflicts to clarify'],
-                ['can_confirm_later', 'Details we can confirm later'],
-              ] as const
-            ).map(([groupKey, heading]) => {
-              const items = pack.filter((q) => q.group === groupKey);
-              if (items.length === 0) return null;
-              return (
-                <div key={groupKey} className="flex flex-col gap-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                    {heading} ({items.length})
-                  </div>
-                  {items.map((item) => {
-                    const checked = selectedPackIds.includes(item.id);
-                    return (
-                      <label
-                        key={item.id}
-                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                          checked ? 'bg-teal-tint/40 border-teal' : 'bg-canvas border-line hover:border-slate-300'
+          {/* Dynamic Module Gates (turn OFF to auto-hide follow-up questions) */}
+          {gates.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-canvas border border-line flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-navy">
+                  Dynamic Module Gates — toggle off what isn’t needed
+                </span>
+                {skippedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSkipped((v) => !v)}
+                    className="text-[11px] font-semibold text-teal-dark hover:underline"
+                  >
+                    {showSkipped
+                      ? `Hide ${skippedCount} skipped`
+                      : `Show ${skippedCount} skipped question(s)`}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {gates.map((gate) => {
+                  const enabled = !disabledGates.includes(gate.key);
+                  return (
+                    <button
+                      key={gate.key}
+                      type="button"
+                      onClick={() => toggleGate(gate.key)}
+                      title={gate.description}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
+                        enabled
+                          ? 'bg-teal-tint border-teal text-navy'
+                          : 'bg-surface border-line text-ink-muted line-through'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          enabled ? 'bg-teal' : 'bg-slate-300'
                         }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => togglePackId(item.id)}
-                          className="mt-0.5 accent-teal"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                            <span className="font-mono text-[10px] font-semibold text-teal-dark">{item.code}</span>
-                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface border border-line text-ink-muted">
-                              Wave {item.wave}
-                            </span>
-                          </div>
-                          <div className="font-medium text-navy">{item.question}</div>
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                      />
+                      <span>{gate.label}</span>
+                      <span className="font-mono text-[10px] opacity-75">({gate.count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Section-Wise Tabs */}
+          {sections.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveSection('all')}
+                className={`h-7 px-3 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  activeSection === 'all'
+                    ? 'bg-navy text-white border-navy'
+                    : 'bg-canvas text-ink-muted border-line hover:text-navy'
+                }`}
+              >
+                All ({showSkipped ? pack.length : activePack.length})
+              </button>
+              {sections.map((sec) => {
+                const secCount = (showSkipped ? pack : activePack).filter(
+                  (q) => (q.category || 'general') === sec.key,
+                ).length;
+                return (
+                  <button
+                    key={sec.key}
+                    type="button"
+                    onClick={() => setActiveSection(sec.key)}
+                    className={`h-7 px-3 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      activeSection === sec.key
+                        ? 'bg-navy text-white border-navy'
+                        : 'bg-canvas text-ink-muted border-line hover:text-navy'
+                    }`}
+                  >
+                    {sec.label} ({secCount})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 max-h-96 overflow-y-auto pr-1">
+            {visiblePack.length === 0 ? (
+              <div className="p-6 text-center text-xs text-ink-muted bg-canvas border border-dashed border-line rounded-xl">
+                All questions in this view are skipped by your module gates. Turn a module back on or click “Show skipped”.
+              </div>
+            ) : (
+              (sections.length > 0
+                ? sections
+                : [{ key: 'general' as const, label: 'Scope & Content', count: visiblePack.length }]
+              )
+                .filter((sec) => activeSection === 'all' || sec.key === activeSection)
+                .map((sec) => {
+                  const items = visiblePack.filter((q) => (q.category || 'general') === sec.key);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={sec.key} className="flex flex-col gap-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        {sec.label} ({items.length})
+                      </div>
+                      {items.map((item) => {
+                        const skipped = isGateHidden(item);
+                        const checked = selectedPackIds.includes(item.id) && !skipped;
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs transition-colors ${
+                              skipped
+                                ? 'bg-slate-50 border-line opacity-60 cursor-not-allowed'
+                                : checked
+                                  ? 'bg-teal-tint/40 border-teal cursor-pointer'
+                                  : 'bg-canvas border-line hover:border-slate-300 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={skipped}
+                              checked={checked}
+                              onChange={() => togglePackId(item.id)}
+                              className="mt-0.5 accent-teal"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                <span className="font-mono text-[10px] font-semibold text-teal-dark">{item.code}</span>
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface border border-line text-ink-muted">
+                                  Wave {item.wave}
+                                </span>
+                                {skipped && (
+                                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-unclear-bg text-unclear-text border border-unclear-border">
+                                    Skipped ({item.gate_key} off)
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`font-medium ${skipped ? 'text-ink-muted line-through' : 'text-navy'}`}>
+                                {item.question}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+            )}
           </div>
 
           <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">

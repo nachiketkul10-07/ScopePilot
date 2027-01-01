@@ -37,6 +37,7 @@ from app.services.expectation_match import (
     is_expired,
     serialize_session_view,
 )
+from app.services.question_sections import enrich_question_pack_with_sections
 from app.services.workspace import WorkspaceContext
 
 router = APIRouter(tags=["expectation-match"])
@@ -267,7 +268,8 @@ def get_alignment_question_pack(
     except AppError as exc:
         return _error(exc.status_code, exc.code, exc.message)
 
-    pack = _build_question_pack(db, owner_id, project)
+    pack_raw = _build_question_pack(db, owner_id, project)
+    pack, sections, gates = enrich_question_pack_with_sections(pack_raw)
     counts = {
         "total": len(pack),
         "must_answer": sum(1 for r in pack if r["group"] == "must_answer"),
@@ -275,7 +277,13 @@ def get_alignment_question_pack(
         "can_confirm_later": sum(1 for r in pack if r["group"] == "can_confirm_later"),
         "waves": max((r["wave"] for r in pack), default=0),
     }
-    return {"questions": pack, "counts": counts, "wave_size": MAX_ALIGNMENT_QUESTIONS}
+    return {
+        "questions": pack,
+        "sections": sections,
+        "gates": gates,
+        "counts": counts,
+        "wave_size": MAX_ALIGNMENT_QUESTIONS,
+    }
 
 
 @router.get("/requests/{request_id}/alignment")
