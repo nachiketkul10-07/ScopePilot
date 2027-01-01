@@ -69,14 +69,19 @@ def _build_app(env: Any = None) -> Any:
 
 
 # Default entrypoint for Cloudflare Python Workers runtime (`workers.asgi`).
+# Import FastAPI + SQLAlchemy ONCE at module top level so Cloudflare snapshots
+# the initialized modules during deploy instead of inside the 10 ms Free request budget.
 try:
     from workers import WorkerEntrypoint, asgi  # type: ignore[import-not-found]
+
+    _SNAPSHOT_APP = _build_app()
 
     class Default(WorkerEntrypoint):  # type: ignore[misc]
         async def fetch(self, request: Any) -> Any:
             try:
-                app = _build_app(self.env)
-                return await asgi.fetch(app, request, self.env)
+                _sync_env(self.env)
+                _bind_d1_if_available(self.env)
+                return await asgi.fetch(_SNAPSHOT_APP, request, self.env)
             except Exception as exc:
                 import json
                 import traceback
