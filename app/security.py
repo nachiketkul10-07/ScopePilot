@@ -6,19 +6,47 @@ import hashlib
 import hmac
 import secrets
 
-from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+try:
+    from argon2 import PasswordHasher
+    from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-_password_hasher = PasswordHasher()
+    _password_hasher: PasswordHasher | None = PasswordHasher()
+except ImportError:  # pragma: no cover - Pyodide / Cloudflare Python Workers fallback
+    _password_hasher = None
+
+_PBKDF2_ITERATIONS = 200_000
+_PBKDF2_PREFIX = "pbkdf2_sha256$"
 
 
 def hash_password(password: str) -> str:
-    """Hash a password with Argon2id."""
-    return _password_hasher.hash(password)
+    """Hash a password with Argon2id (or stdlib PBKDF2-HMAC-SHA256 in Pyodide)."""
+    if _password_hasher is not None:
+        return _password_hasher.hash(password)
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS
+    ).hex()
+    return f"{_PBKDF2_PREFIX}{_PBKDF2_ITERATIONS}${salt}${digest}"
 
 
 def verify_password(password_hash: str, password: str) -> bool:
-    """Verify a password against an Argon2id hash without raising on mismatch."""
+    """Verify a password against an Argon2id or PBKDF2 hash without raising on mismatch."""
+    if password_hash.startswith(_PBKDF2_PREFIX):
+        try:
+            parts = password_hash.split("$")
+            if len(parts) != 4:
+                return False
+            iterations = int(parts[1])
+            salt = parts[2]
+            expected = parts[3]
+            actual = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
+            ).hex()
+            return hmac.compare_digest(actual, expected)
+        except (ValueError, TypeError):
+            return False
+    if _password_hasher is None:
+        return False
     try:
         return _password_hasher.verify(password_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
@@ -27,6 +55,8 @@ def verify_password(password_hash: str, password: str) -> bool:
 
 def needs_password_rehash(password_hash: str) -> bool:
     """Return True if stored Argon2 hash uses outdated parameters."""
+    if password_hash.startswith(_PBKDF2_PREFIX) or _password_hasher is None:
+        return False
     return _password_hasher.check_needs_rehash(password_hash)
 
 

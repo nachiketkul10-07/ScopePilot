@@ -49,12 +49,12 @@ def _bind_d1_if_available(env: Any) -> None:
     try:
         import app.db.session as db_session  # noqa: WPS433
 
-        if hasattr(db_session, "_engine") and db_session._engine is not None:
+        if db_session.has_override_engine():
             return
         from sqlalchemy_cloudflare_d1 import create_engine_from_binding  # type: ignore[import-not-found]
 
         engine = create_engine_from_binding(db_binding)
-        db_session._engine = engine
+        db_session.set_override_engine(engine)
     except ImportError:
         # Leave default engine configuration intact outside Pyodide/D1 environments.
         pass

@@ -35,9 +35,25 @@ def build_engine(database_url: str) -> Engine:
     return engine
 
 
+_override_engine: Engine | None = None
+
+
+def set_override_engine(engine: Engine) -> None:
+    """Inject a runtime-specific engine (e.g., Cloudflare D1 binding inside Workers)."""
+    global _override_engine
+    _override_engine = engine
+    get_sessionmaker.cache_clear()
+
+
+def has_override_engine() -> bool:
+    return _override_engine is not None
+
+
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
-    """Return cached process-wide engine."""
+    """Return cached process-wide engine (or Worker-injected override engine)."""
+    if _override_engine is not None:
+        return _override_engine
     return build_engine(get_settings().database_url)
 
 

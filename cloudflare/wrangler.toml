@@ -14,13 +14,13 @@ compatibility_flags = ["python_workers"]
 [[d1_databases]]
 binding = "DB"
 database_name = "scopepilot-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "2583ee72-a02c-4ab7-a038-bea71ae916b4"
 migrations_dir = "d1"
 
 # Non-secret environment variables (store GEMINI_API_KEY & SECRET_KEY via `wrangler secret put`)
 [vars]
 ENVIRONMENT = "production"
-ALLOWED_ORIGINS = "https://scopepilot.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
+ALLOWED_ORIGINS = "https://scopepilot-8ev.pages.dev,https://scopepilot.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_CRITIC_MODEL = "gemini-3.5-flash-lite"
 DATABASE_URL = "cloudflare_d1://binding/DB"
