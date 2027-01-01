@@ -30,6 +30,39 @@
   box-shadow: inset -1px 0 0 rgba(217, 191, 165, 0.14);
 }
 
+/* Sleek, arrow-free custom scrollbar matching the dark Oxblood sidebar rail */
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 191, 165, 0.2) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(217, 191, 165, 0.16);
+  border-radius: 999px;
+}
+
+.sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(217, 191, 165, 0.34);
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 191, 165, 0.5);
+}
+
 .studio-grid-bg {
   background-color: #f6f0e8;
   background-image:

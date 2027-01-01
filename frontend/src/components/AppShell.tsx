@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -6, scale: 0.98 }}
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                      className="absolute left-0 right-0 mt-2 rounded-xl bg-[#2A2226] border border-teal-border/25 shadow-elevated overflow-hidden z-20 max-h-60 overflow-y-auto"
+                      className="sidebar-scroll absolute left-0 right-0 mt-2 rounded-xl bg-[#2A2226] border border-teal-border/25 shadow-elevated overflow-hidden z-20 max-h-60 overflow-y-auto"
                     >
                       {requests.map((r) => {
                         const selected = r.id === activeRequest?.id;
@@ -267,7 +267,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Grouped Navigation — Oxblood Glass Active Pill + Subtle Vertical Progress Line & Checkmarks */}
-        <nav className="flex-1 px-3 py-4 flex flex-col gap-5 overflow-y-auto relative z-10" aria-label="Workspace navigation">
+        <nav className="sidebar-scroll flex-1 px-3 py-4 flex flex-col gap-5 overflow-y-auto relative z-10" aria-label="Workspace navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="flex flex-col gap-1">
               {!isNarrow && (
