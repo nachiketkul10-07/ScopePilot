@@ -4,8 +4,11 @@ import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarRange,
   CheckCircle2,
   CircleSlash,
+  GitBranch,
+  MessageSquareText,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -16,6 +19,19 @@ import { StatusBadge } from '../components/StatusBadge';
 import { DependencyFlowGraph } from '../components/DependencyFlowGraph';
 import { SkeletonList } from '../components/Skeleton';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  formatMoney,
+  getDeliverableEstimate,
+  loadEstimateConfig,
+  saveEstimateConfig,
+  summarizeDeliverables,
+  type DeliverableEstimate,
+  type ProjectEstimateConfig,
+} from '../features/estimates/estimator';
+import { EstimateBar } from '../features/estimates/EstimateBar';
+import { DeliverableEstimateControl } from '../features/estimates/DeliverableEstimateControl';
+import { ClientReplyModal } from '../features/replyComposer/ClientReplyModal';
+import { SprintRoadmapView } from '../features/roadmap/SprintRoadmapView';
 
 function focusWorkspaceItem(section: HTMLElement, control = section) {
   control.focus({ preventScroll: true });
@@ -43,6 +59,36 @@ export function DecisionWorkspacePage() {
   const [suggestingId, setSuggestingId] = useState<string | null>(null);
   const [aiDrafts, setAiDrafts] = useState<Record<string, boolean>>({});
   const [showExamples, setShowExamples] = useState<Record<string, boolean>>({});
+  const [visualTab, setVisualTab] = useState<'graph' | 'roadmap'>('graph');
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [estimateConfig, setEstimateConfig] = useState<ProjectEstimateConfig>(() =>
+    activeRequest ? loadEstimateConfig(activeRequest.id) : loadEstimateConfig('default'),
+  );
+
+  useEffect(() => {
+    if (!activeRequest) return;
+    setEstimateConfig(loadEstimateConfig(activeRequest.id));
+    const sync = (e: Event) => {
+      const detail = (e as CustomEvent<{ requestId?: string }>).detail;
+      if (!detail || detail.requestId === activeRequest.id) {
+        setEstimateConfig(loadEstimateConfig(activeRequest.id));
+      }
+    };
+    window.addEventListener('scopepilot:estimates-updated', sync);
+    return () => window.removeEventListener('scopepilot:estimates-updated', sync);
+  }, [activeRequest?.id]);
+
+  const updateEstimateConfig = (next: ProjectEstimateConfig) => {
+    setEstimateConfig(next);
+    if (activeRequest) saveEstimateConfig(activeRequest.id, next);
+  };
+
+  const updateDeliverableEstimate = (key: string, next: DeliverableEstimate) => {
+    updateEstimateConfig({
+      ...estimateConfig,
+      deliverables: { ...estimateConfig.deliverables, [key]: next },
+    });
+  };
 
   const loadWorkspace = useCallback(async () => {
     if (!activeRequest) return;
@@ -129,13 +175,25 @@ export function DecisionWorkspacePage() {
             Ask the client, record their answers, and see what you can start building.
           </p>
         </div>
-        <Link
-          to="/app/brief"
-          className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold shadow-sm shrink-0"
-        >
-          <span>Project Brief</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {ws && (
+            <button
+              type="button"
+              onClick={() => setReplyOpen(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-teal-border bg-teal-tint text-teal-dark hover:bg-surface text-xs font-semibold transition-colors"
+            >
+              <MessageSquareText className="w-3.5 h-3.5" />
+              <span>Draft Client Reply</span>
+            </button>
+          )}
+          <Link
+            to="/app/brief"
+            className="btn-primary-gradient inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-white text-xs font-semibold shadow-sm shrink-0"
+          >
+            <span>Project Brief</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {error && (
@@ -182,11 +240,64 @@ export function DecisionWorkspacePage() {
             </div>
           </div>
 
-          {/* Visual Dependency Flow Diagram */}
-          <DependencyFlowGraph
-            ws={ws}
-            onSelectDecision={jumpToQuestion}
-          />
+          {/* Live Effort, Budget & Timeline Estimate Bar */}
+          {(() => {
+            const summary = summarizeDeliverables(ws.deliverables, estimateConfig);
+            return (
+              <EstimateBar
+                totalHours={summary.totalHours}
+                totalDays={summary.totalDays}
+                totalCost={summary.totalCost}
+                config={estimateConfig}
+                onChangeConfig={updateEstimateConfig}
+              />
+            );
+          })()}
+
+          {/* Dependency Graph / Sprint Roadmap Switcher */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex items-center rounded-xl border border-line bg-surface p-1 shadow-card">
+                <button
+                  type="button"
+                  onClick={() => setVisualTab('graph')}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                    visualTab === 'graph'
+                      ? 'bg-navy text-white'
+                      : 'text-ink-muted hover:text-navy'
+                  }`}
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  <span>Dependency Graph</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisualTab('roadmap')}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                    visualTab === 'roadmap'
+                      ? 'bg-navy text-white'
+                      : 'text-ink-muted hover:text-navy'
+                  }`}
+                >
+                  <CalendarRange className="w-3.5 h-3.5" />
+                  <span>Roadmap</span>
+                </button>
+              </div>
+            </div>
+
+            {visualTab === 'graph' ? (
+              <DependencyFlowGraph
+                ws={ws}
+                onSelectDecision={jumpToQuestion}
+              />
+            ) : (
+              <SprintRoadmapView
+                ws={ws}
+                estimateConfig={estimateConfig}
+                onSelectDecision={jumpToQuestion}
+              />
+            )}
+          </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Decisions List */}
@@ -405,6 +516,12 @@ export function DecisionWorkspacePage() {
                       {dl.active_workflow_note && (
                         <p className="mt-1 text-xs text-teal-dark">{dl.active_workflow_note}</p>
                       )}
+                      <DeliverableEstimateControl
+                        estimate={getDeliverableEstimate(estimateConfig, dl.code || dl.id, dl.name)}
+                        hourlyRate={estimateConfig.hourlyRate}
+                        currency={estimateConfig.currency}
+                        onChange={(next) => updateDeliverableEstimate(dl.code || dl.id, next)}
+                      />
                     </motion.div>
                   ))}
                   {ws.safe_core.length === 0 && (
@@ -435,6 +552,12 @@ export function DecisionWorkspacePage() {
                       {dl.blocked_reason && (
                         <p className="text-xs text-missing-text font-medium mt-2">{dl.blocked_reason}</p>
                       )}
+                      <DeliverableEstimateControl
+                        estimate={getDeliverableEstimate(estimateConfig, dl.code || dl.id, dl.name)}
+                        hourlyRate={estimateConfig.hourlyRate}
+                        currency={estimateConfig.currency}
+                        onChange={(next) => updateDeliverableEstimate(dl.code || dl.id, next)}
+                      />
                     </motion.div>
                   ))}
                   {ws.on_hold.length === 0 && (
@@ -483,6 +606,12 @@ export function DecisionWorkspacePage() {
                             ))}
                           </ul>
                         )}
+                        <DeliverableEstimateControl
+                          estimate={getDeliverableEstimate(estimateConfig, dl.code || dl.id, dl.name)}
+                          hourlyRate={estimateConfig.hourlyRate}
+                          currency={estimateConfig.currency}
+                          onChange={(next) => updateDeliverableEstimate(dl.code || dl.id, next)}
+                        />
                       </div>
                     ))}
                   </div>
@@ -492,6 +621,25 @@ export function DecisionWorkspacePage() {
           </div>
         </>
       )}
+
+      {ws && (() => {
+        const estSummary = summarizeDeliverables(ws.deliverables, estimateConfig);
+        return (
+          <ClientReplyModal
+            open={replyOpen}
+            onClose={() => setReplyOpen(false)}
+            context={{
+              kind: 'decisions',
+              projectTitle: activeRequest.title,
+              clientName: activeRequest.client_name,
+              openDecisions: ws.decisions.filter((d) => d.review_state === 'open'),
+              safeCount: ws.safe_core.length,
+              blockedCount: ws.on_hold.length,
+              estimateSummary: `${estSummary.totalHours} hrs · ${estSummary.totalDays} days · ${formatMoney(estSummary.totalCost, estimateConfig.currency)}`,
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }
