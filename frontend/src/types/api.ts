@@ -89,6 +89,7 @@ export interface Decision {
   trigger_finding_codes: string[];
   affected_deliverables: string[];
   from_gap?: boolean;
+  clarification_details?: { id: string; code: string; statement: string; explanation?: string | null }[];
   answer_mode?: 'text' | 'options';
   example_answer?: string;
 }
@@ -120,6 +121,7 @@ export interface Dependency {
 }
 
 export interface DecisionsWorkspace {
+  clarification_coverage?: { total: number; covered: number };
   request_id: string;
   profile: string | null;
   pack_version: string;
@@ -139,6 +141,8 @@ export interface AcceptanceCriterion {
   id?: string | null;
   finding_id?: string | null;
   finding_code?: string | null;
+  decision_id?: string | null;
+  decision_code?: string | null;
   given_text: string;
   when_text: string;
   then_text: string;
@@ -174,6 +178,7 @@ export interface BriefData {
   functional_requirements: BriefFindingItem[];
   non_functional_requirements: { label: string; value: string }[];
   constraints: BriefFindingItem[];
+  scope_constraints: string[];
   assumptions: string[];
   unresolved_questions: UnresolvedQuestion[];
   deferred_open_questions?: UnresolvedQuestion[];

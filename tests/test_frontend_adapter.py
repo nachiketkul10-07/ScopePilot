@@ -5,6 +5,92 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 
+def test_generated_criteria_use_ai_and_cache_only_current_scope(client, test_settings, monkeypatch) -> None:
+    from app.ai.runner import StructuredLLMRunner
+    from app.services.acceptance_criteria import CriterionSuggestion, CriterionSuggestions
+    from app.services.brief_summary import BriefSummary
+
+    project_id = client.get("/api/v1/requests").json()[0]["id"]
+    path = f"/api/v1/requests/{project_id}"
+    finding = next(f for f in client.get(f"{path}/findings").json() if f["status"] == "confirmed")
+    client.patch(f"/api/v1/findings/{finding['id']}", json={"action": "confirm", "row_version": finding["row_version"]})
+    calls = []
+
+    def fake_generate(self, db, **kwargs):
+        if kwargs["stage"] == "brief_summary":
+            return BriefSummary(objective="Develop an online cake ordering site.", constraints=["Support online payments"], assumptions=["To confirm: delivery options"])
+        calls.append(kwargs["user_content"])
+        return CriterionSuggestions(criteria=[
+            CriterionSuggestion(source_id=finding["id"], given_text="The catalogue is open",
+                                when_text="The customer selects a cake", then_text="The cake can be ordered"),
+            CriterionSuggestion(source_id="unknown", given_text="Invented", when_text="Invented", then_text="Invented"),
+        ])
+
+    monkeypatch.setattr(StructuredLLMRunner, "run_structured", fake_generate)
+    test_settings.gemini_api_key = "mock-only"
+    for _ in range(2):
+        brief = client.get(f"{path}/brief").json()
+        assert brief["objective"] == "Develop an online cake ordering site."
+        assert brief["scope_constraints"] == ["Support online payments"]
+        assert brief["assumptions"] == ["To confirm: delivery options"]
+        criteria = brief["acceptance_criteria"]
+        row = next(row for row in criteria if row["finding_id"] == finding["id"])
+        assert row["then_text"] == "The cake can be ordered"
+        assert not any(row["given_text"] == "Invented" for row in criteria)
+    assert len(calls) == 1
+    assert finding["statement"] in calls[0]
+    approved = client.post(f"{path}/baselines", json={
+        "confirm": True, "objective": "Edited objective", "scope_constraints": ["Edited constraint"],
+        "assumptions": ["Edited assumption"], "acceptance_criteria": criteria,
+    })
+    assert approved.status_code == 201
+    edited = client.get(f"{path}/brief").json()
+    assert edited["objective"] == "Edited objective"
+    assert edited["scope_constraints"] == ["Edited constraint"]
+    assert edited["assumptions"] == ["Edited assumption"]
+    assert approved.json()["items"]["constraints"] == ["Edited constraint"]
+    assert approved.json()["items"]["assumptions"] == ["Edited assumption"]
+
+
+def test_brief_generates_criteria_from_reviewed_findings_and_saved_answers(client: TestClient) -> None:
+    project_id = client.get("/api/v1/requests").json()[0]["id"]
+    path = f"/api/v1/requests/{project_id}"
+    finding = next(f for f in client.get(f"{path}/findings").json() if f["status"] == "confirmed")
+    assert client.patch(
+        f"/api/v1/findings/{finding['id']}",
+        json={"action": "confirm", "row_version": finding["row_version"]},
+    ).status_code == 200
+    workspace = client.get(f"{path}/decisions").json()
+    decision = next(d for d in workspace["decisions"] if d["options"] and d["review_state"] == "open")
+    answer = decision["options"][0]
+    response = client.patch(
+        f"/api/v1/decisions/{decision['id']}",
+        json={"action": "answer", "answer": answer["key"], "row_version": decision["row_version"]},
+    )
+    assert response.status_code == 200
+    criteria = client.get(f"{path}/brief").json()["acceptance_criteria"]
+    finding_row = next(row for row in criteria if row["finding_id"] == finding["id"])
+    answer_row = next(row for row in criteria if row["decision_id"] == decision["id"])
+    assert finding["statement"] in finding_row["then_text"]
+    assert answer["label"] in answer_row["then_text"]
+    assert all(row["status"] == "confirmed" for row in criteria)
+    answered = {d["id"] for d in response.json()["decisions"] if d["review_state"] == "answered"}
+    assert {row["decision_id"] for row in criteria if row["decision_id"]} == answered
+    finding_row["then_text"] = "Reviewer can verify the agreed behavior."
+    approved = client.post(f"{path}/baselines", json={"confirm": True, "acceptance_criteria": criteria})
+    assert approved.status_code == 201
+    saved_criteria = client.get(f"{path}/brief").json()["acceptance_criteria"]
+    assert next(row for row in saved_criteria if row["finding_id"] == finding["id"])["then_text"] == finding_row["then_text"]
+    saved = next(d for d in response.json()["decisions"] if d["id"] == decision["id"])
+    assert client.patch(
+        f"/api/v1/decisions/{decision['id']}",
+        json={"action": "reopen", "row_version": saved["row_version"]},
+    ).status_code == 200
+    updated = client.get(f"{path}/brief").json()["acceptance_criteria"]
+    assert not any(row.get("decision_id") == decision["id"] for row in updated)
+    assert next(row for row in updated if row["finding_id"] == finding["id"])["then_text"] == finding_row["then_text"]
+
+
 def test_answered_ai_question_is_ready_for_now_and_can_be_reopened(client: TestClient) -> None:
     project_id = client.get("/api/v1/requests").json()[0]["id"]
     path = f"/api/v1/requests/{project_id}"
@@ -437,7 +523,9 @@ def test_baseline_requires_explicit_approval_and_review(client: TestClient) -> N
     assert not ids.intersection(f["id"] for f in suggested[1:])
     brief = client.get(f"{path}/brief").json()
     questions = brief["unresolved_questions"] + brief["deferred_open_questions"]
-    assert missing["id"] in {question["id"] for question in questions}
+    workspace = client.get(f"{path}/decisions").json()
+    linked_questions = {d["id"] for d in workspace["decisions"] if missing["id"] in d["clarification_finding_ids"]}
+    assert linked_questions & {question["id"] for question in questions}
 
 
 def test_apply_requires_accepted_current_changes_and_preserves_v1(client: TestClient) -> None:

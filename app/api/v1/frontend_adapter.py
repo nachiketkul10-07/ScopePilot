@@ -8,6 +8,7 @@ routes or database schemas.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import uuid
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.ai.base import LLMError, LLMRateLimitError
+from app.ai.prompts import fence_untrusted_text, load_prompt
 from app.ai.providers.gemini import GeminiProvider
 from app.ai.runner import StructuredLLMRunner
 from app.api.deps import require_workspace
@@ -36,6 +38,8 @@ from app.repositories.cdd import create_decision_with_triggers, decision_ids_usi
 from app.services.gap_decisions import decision_topic, gap_question
 from app.services.question_clarity import example_answer, needs_text_answer
 from app.services import audit as audit_service
+from app.services import acceptance_criteria as criteria_service
+from app.services import brief_summary as summary_service
 from app.services import baselines as baselines_service
 from app.services import brief as brief_service
 from app.services.work_item_labels import conflicting_size_answers, work_item_key
@@ -95,9 +99,19 @@ class FrontendUpdateDecisionPayload(BaseModel):
     row_version: int = Field(ge=1)
 
 
+class SuggestedClarification(BaseModel):
+    answer: str = Field(min_length=1, max_length=500)
+
+
+class SuggestClarificationPayload(BaseModel):
+    draft_answer: str = Field(default="", max_length=500)
+
+
 class FrontendCriterionPayload(BaseModel):
     finding_id: str | None = None
     finding_code: str | None = None
+    decision_id: str | None = None
+    decision_code: str | None = None
     given_text: str = ""
     when_text: str = ""
     then_text: str = ""
@@ -108,6 +122,7 @@ class FrontendApproveBaselinePayload(BaseModel):
     title: str | None = None
     objective: str | None = None
     assumptions: list[str] | None = None
+    scope_constraints: list[str] | None = None
     non_functional_requirements: list[str] | None = None
     acceptance_criteria: list[FrontendCriterionPayload] | None = None
     confirm: StrictBool
@@ -489,15 +504,15 @@ def _ensure_work_items_for_decisions(
         db.commit()
 
 
-def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, project: Project) -> None:
+def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, project: Project) -> bool:
     """Fill gaps left by CDD without repeating existing questions or inventing quotes."""
     req = _get_initial_request(db, owner_id, project.id)
-    if req is None or _project_meta(db, owner_id, project.id).get("is_demo"):
-        return
+    if req is None:
+        return False
     booking = bool(re.search(r"\b(?:booking|booked|schedul\w*|appointment\w*)\b|\bbook\s+(?:an?|their|your|a time)\b", req.raw_text, re.I))
     findings = db.scalars(select(Finding).where(
         Finding.owner_id == owner_id, Finding.project_id == project.id,
-        Finding.request_id == req.id, Finding.validation_status == "accepted",
+        Finding.validation_status == "accepted",
         Finding.review_status != "rejected",
     ).options(selectinload(Finding.quotes))).all()
     decisions = db.scalars(select(Decision).where(
@@ -507,6 +522,7 @@ def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, projec
     excluded = decision_ids_using_rejected_evidence(db, owner_id=owner_id, project_id=project.id)
     covered = {decision_topic(d.decision_text) for d in decisions if d.id not in excluded}
     existing_by_key = {d.dedup_key: d for d in decisions}
+    existing_questions = {d.decision_text.strip().casefold() for d in decisions if d.id not in excluded and d.affected_labels_json}
     changed = False
     for finding in findings:
         if finding.certainty not in {"missing", "unclear"}:
@@ -514,25 +530,53 @@ def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, projec
         key = f"gap:{finding.id}"
         topic, question, options, affects = gap_question(finding.statement, booking)
         existing = existing_by_key.get(key)
+        # A previous generic answer may cover only part of a compound gap.
+        # Keep that answer and ask the remaining concrete detail separately.
+        # Preserve prior answers and ask the revised question if the finding needs more detail.
+        if existing and existing.decision_text != question and existing.status == "resolved":
+            details_key = key + ":details"
+            existing = existing_by_key.get(details_key)
+            key = details_key
+            if existing and existing.status == "resolved" and existing.decision_text != question:
+                key = f"gap:{finding.id}:q{hashlib.sha256(question.encode()).hexdigest()[:10]}"
+                existing = existing_by_key.get(key)
         if existing is not None:
-            if not existing.affected_labels_json:
+            if existing.status != "resolved" and existing.decision_text != question:
+                existing.decision_text = question
+                existing.original_text = question
+                existing.options_json = options
+                existing.affected_labels_json = affects
+                existing.version += 1
+                changed = True
+                expected_labels = {work_item_key(label) for label in affects}
+                links = db.execute(
+                    select(DecisionWorkItemLink, WorkItem)
+                    .join(WorkItem, WorkItem.id == DecisionWorkItemLink.work_item_id)
+                    .where(DecisionWorkItemLink.decision_id == existing.id,
+                           DecisionWorkItemLink.review_status == "unverified")
+                ).all()
+                for link, item in links:
+                    if work_item_key(item.title) not in expected_labels:
+                        db.delete(link)
+            elif not existing.affected_labels_json:
                 existing.affected_labels_json = affects
                 if existing.status != "resolved":
                     existing.decision_text = question
                     existing.options_json = options
                 existing.version += 1
                 changed = True
-            elif not existing.options_json:
+            elif existing.status != "resolved" and existing.options_json != options:
                 existing.options_json = options
-                if existing.status != "resolved":
-                    existing.decision_text = question
+                existing.decision_text = question
+                existing.original_text = question
                 existing.version += 1
                 changed = True
             continue
-        if topic and topic in covered:
+        # Reuse only an equivalent question, not a broad shared topic.
+        if topic == "fulfillment" and question.casefold() in existing_questions:
             continue
         create_decision_with_triggers(
-            db, owner_id=owner_id, project_id=project.id, request_id=req.id, job_id=None,
+            db, owner_id=owner_id, project_id=project.id, request_id=finding.request_id, job_id=None,
             decision_text=question, options=options, why_it_matters="This detail is still unclear or missing.",
             affects=affects, blocking=False, basis="ai_suggested", domain_rule_id=None,
             priority="clarify_now", validation_status="accepted", rejection_reason=None,
@@ -540,6 +584,7 @@ def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, projec
         )
         if topic:
             covered.add(topic)
+        existing_questions.add(question.casefold())
         changed = True
 
     # A booking website needs an appointment flow even when the extractor
@@ -580,6 +625,7 @@ def _ensure_gap_questions_and_core_work(db: Session, owner_id: uuid.UUID, projec
 
     if changed:
         db.commit()
+    return booking
 
 
 def _build_decisions_workspace(
@@ -587,7 +633,7 @@ def _build_decisions_workspace(
     owner_id: uuid.UUID,
     project: Project,
 ) -> dict[str, Any]:
-    _ensure_gap_questions_and_core_work(db, owner_id, project)
+    booking = _ensure_gap_questions_and_core_work(db, owner_id, project)
     excluded_decisions = decision_ids_using_rejected_evidence(
         db, owner_id=owner_id, project_id=project.id
     )
@@ -641,10 +687,26 @@ def _build_decisions_workspace(
         trigger_ids: list[str] = []
         trigger_codes: list[str] = []
         if d.dedup_key.startswith("gap:"):
-            source = next((f for f in findings if f["id"] == d.dedup_key[4:]), None)
+            source = next((f for f in findings if f["id"] == d.dedup_key.split(":")[1]), None)
             if source:
                 trigger_ids.append(source["id"])
                 trigger_codes.append(source["code"])
+        # Equivalent clarification questions may cover more than one finding.
+        # Attach the actual findings so the brief can track their resolution.
+        gap_sources = []
+        for f in findings:
+            if f["status"] not in {"missing", "unclear"}:
+                continue
+            topic, gap_text, _, _ = gap_question(f["statement"], booking=booking)
+            if topic == "fulfillment" and d.decision_text.casefold() == gap_text.casefold():
+                gap_sources.append(f["id"])
+                if f["id"] not in trigger_ids:
+                    trigger_ids.append(f["id"])
+                    trigger_codes.append(f["code"])
+        if d.dedup_key.startswith("gap:"):
+            source = next((f for f in findings if f["id"] == d.dedup_key.split(":")[1]), None)
+            if source and source["status"] in {"missing", "unclear"}:
+                gap_sources.append(source["id"])
         for tr in d.triggers:
             for f in findings:
                 if (
@@ -680,6 +742,11 @@ def _build_decisions_workspace(
                 "trigger_finding_codes": trigger_codes,
                 "affected_deliverables": list(d.affected_labels_json),
                 "from_gap": d.dedup_key.startswith("gap:"),
+                "clarification_finding_ids": list(dict.fromkeys(gap_sources)),
+                "clarification_details": [
+                    {"id": f["id"], "code": f["code"], "statement": f["statement"], "explanation": f["explanation"]}
+                    for f in findings if f["id"] in gap_sources
+                ],
                 "answer_mode": "text" if needs_text_answer(d.original_text, d.options_json) else "options",
                 "example_answer": example_answer(d.decision_text, d.options_json),
             }
@@ -806,7 +873,9 @@ def _build_decisions_workspace(
             )
 
     linked_decision_ids = {dependency["decision_id"] for dependency in dependencies_out}
-    decisions_out = [decision for decision in decisions_out if decision["id"] in linked_decision_ids]
+    decisions_out = [decision for decision in decisions_out if decision["id"] in linked_decision_ids or decision["clarification_finding_ids"]]
+    gaps = {f["id"] for f in findings if f["status"] in {"missing", "unclear"}}
+    covered_gaps = {fid for decision in decisions_out for fid in decision["clarification_finding_ids"]}
     open_blocking = sum(1 for d in decisions_out if d["review_state"] == "open")
     valid_paths = min(WORKFLOW_CAP, max(1, 2 ** min(open_blocking, 3)))
 
@@ -819,6 +888,7 @@ def _build_decisions_workspace(
         "workflow_cap": WORKFLOW_CAP,
         "website_research": _project_meta(db, owner_id, project.id).get("website_research"),
         "decisions": decisions_out,
+        "clarification_coverage": {"total": len(gaps), "covered": len(gaps & covered_gaps)},
         "deliverables": deliverables_out,
         "dependencies": dependencies_out,
         "safe_core": safe_core,
@@ -1828,6 +1898,60 @@ def get_decisions_adapter(
     return JSONResponse(content=_build_decisions_workspace(db, ctx.user.id, project))
 
 
+@router.post("/decisions/{decision_id}/suggest-answer")
+def suggest_decision_answer(
+    decision_id: str,
+    payload: SuggestClarificationPayload | None = None,
+    ctx: WorkspaceContext = Depends(require_workspace),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    did = _parse_uuid(decision_id)
+    dec = db.scalar(select(Decision).where(Decision.id == did, Decision.owner_id == ctx.user.id)) if did else None
+    if dec is None:
+        return _api_error(404, "not_found", "Decision not found.")
+    project = projects_service.get_project(db, owner_id=ctx.user.id, project_id=dec.project_id)
+    workspace = _build_decisions_workspace(db, ctx.user.id, project)
+    question = next((d for d in workspace["decisions"] if d["id"] == decision_id), None)
+    if not question or question["review_state"] != "open" or question["answer_mode"] != "text":
+        return _api_error(409, "not_open_clarification", "Choose an open written-answer question.")
+    if not settings.gemini_api_key.strip():
+        return _api_error(503, "llm_not_configured", "AI autofill requires Gemini to be configured.")
+    reviewed = _list_project_findings(db, ctx.user.id, project.id)
+    context = {
+        "question": question["question"],
+        "current_answer_draft": payload.draft_answer.strip() if payload else "",
+        "affected_deliverables": question["affected_deliverables"],
+        "confirmed_requirements": [f["statement"] for f in reviewed if _is_confirmed_requirement(f)],
+        "related_uncertainties": [
+            {"statement": f["statement"], "explanation": f["explanation"]}
+            for f in reviewed if f["id"] in question["trigger_finding_ids"] and f["status"] in {"missing", "unclear"}
+        ],
+        "saved_answers": [
+            {"question": d["question"], "answer": next((o["label"] for o in d["options"] if o["key"] == d["answer"]), d["answer"])}
+            for d in workspace["decisions"] if d["review_state"] == "answered" and d["answer"]
+        ],
+    }
+    runner = StructuredLLMRunner(GeminiProvider(api_key=settings.gemini_api_key), settings)
+    try:
+        suggestion = runner.run_structured(
+            db, job_id=None, project_id=project.id, owner_id=ctx.user.id,
+            stage="suggest_clarification", prompt=load_prompt("suggest_clarification", "v1"),
+            user_content=fence_untrusted_text("project_context", json.dumps(context, ensure_ascii=False)),
+            response_schema=SuggestedClarification,
+        )
+    except (LLMRateLimitError, RateLimitError):
+        db.rollback()
+        return _api_error(429, "rate_limited", "AI is busy. Try again later or enter the answer manually.")
+    except LLMError:
+        db.rollback()
+        return _api_error(502, "llm_error", "AI could not draft an answer. Try again or enter it manually.")
+    answer = suggestion.answer.strip()
+    if not answer:
+        return _api_error(502, "empty_suggestion", "AI returned an empty suggestion. Please try again.")
+    return JSONResponse(content={"answer": answer})
+
+
 @router.patch("/decisions/{decision_id}")
 def update_decision_adapter(
     decision_id: str,
@@ -1896,6 +2020,7 @@ def _build_brief_data(
     db: Session,
     owner_id: uuid.UUID,
     project: Project,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     meta = _project_meta(db, owner_id, project.id)
     findings = _list_project_findings(db, owner_id, project.id)
@@ -1911,7 +2036,13 @@ def _build_brief_data(
     functional_reqs = []
     constraints = []
     unresolved_pool: list[dict[str, Any]] = []
-    default_criteria: list[dict[str, Any]] = []
+    criterion_sources: list[dict[str, Any]] = []
+    clarification_ids = {
+        finding_id
+        for decision in ws["decisions"]
+        if decision["review_state"] in {"open", "answered"}
+        for finding_id in decision["clarification_finding_ids"]
+    }
 
     for f in findings:
         if f["review_state"] in {"rejected", "dismissed"}:
@@ -1928,22 +2059,15 @@ def _build_brief_data(
         }
         if _is_confirmed_requirement(f):
             confirmed_reqs.append(item)
+            criterion_sources.append({
+                "id": f["id"], "code": f["code"], "kind": f["type"],
+                "statement": f["statement"],
+            })
             if f["type"] in {"feature", "objective", "deliverable"}:
                 functional_reqs.append(item)
-                default_criteria.append(
-                    {
-                        "id": None,
-                        "finding_id": f["id"],
-                        "finding_code": f["code"],
-                        "given_text": "The customer is on the website",
-                        "when_text": f["statement"],
-                        "then_text": "To be confirmed",
-                        "status": "to_be_confirmed",
-                    }
-                )
-            elif f["type"] == "constraint":
+            elif f["type"] in {"constraint", "date"}:
                 constraints.append(item)
-        else:
+        elif f["id"] not in clarification_ids:
             unresolved_pool.append(
                 {
                     "id": f["id"],
@@ -1961,6 +2085,12 @@ def _build_brief_data(
         if d["review_state"] == "answered" and d["answer"]:
             opt = next((o for o in d["options"] if o["key"] == d["answer"]), None)
             ans_label = opt["label"] if opt else d["answer"]
+            criterion_sources.append({
+                "id": d["id"], "code": d["code"], "kind": "decision",
+                "statement": ans_label, "question": d["question"],
+                "deliverables": d["affected_deliverables"],
+                "finding_ids": d["trigger_finding_ids"],
+            })
         elif d["review_state"] == "open":
             unresolved_pool.insert(
                 0,
@@ -1985,21 +2115,98 @@ def _build_brief_data(
             }
         )
 
-    objective = meta.get("brief_objective") or (
+    summary_context = {
+        "project_title": project.title,
+        "reviewed_scope": criterion_sources,
+        "open_items": unresolved_pool,
+        "requested_scope": [
+            f["statement"] for f in findings if f["review_state"] not in {"rejected", "dismissed"}
+            and f["status"] == "confirmed" and not _is_confirmed_requirement(f)
+            and f["type"] in {"objective", "feature", "deliverable"}
+        ],
+    }
+    summary_hash = hashlib.sha256(json.dumps(summary_context, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    cached_summary = meta.get("generated_brief_summary") or {}
+    summary_manual = meta.get("brief_summary_manual", {})
+    editable_fields = ("brief_objective", "brief_scope_constraints", "brief_assumptions")
+    manual_fields = {field for field in editable_fields if field in meta and summary_manual.get(field, True)}
+    # Old briefs sometimes persisted the former stock defaults on approval.
+    # Replace those defaults in the new editable draft while retaining actual edits.
+    if "brief_objective" not in summary_manual and meta.get("brief_objective") == (
         f"Deliver a clear, reliable scope for {project.title} backed by verified client evidence."
-    )
-    assumptions = meta.get("brief_assumptions") or [
+    ):
+        manual_fields.discard("brief_objective")
+    if "brief_assumptions" not in summary_manual and meta.get("brief_assumptions") == [
         "All unresolved decisions remain marked 'To be confirmed' until human approval.",
         "Visual assets, product pricing, and copy are supplied by the client unless noted.",
-    ]
-    criteria = meta.get("brief_criteria") or (
-        draft.acceptance_criteria_json
-        if draft
-        and draft.acceptance_criteria_json
-        and isinstance(draft.acceptance_criteria_json[0], dict)
-        and "given_text" in draft.acceptance_criteria_json[0]
-        else default_criteria
-    )
+    ]:
+        manual_fields.discard("brief_assumptions")
+    if cached_summary.get("source_hash") == summary_hash:
+        summary = summary_service.BriefSummary.model_validate(cached_summary["fields"])
+    else:
+        summary = summary_service.fallback_summary(summary_context)
+        if settings and settings.gemini_api_key.strip() and len(manual_fields) < len(editable_fields):
+            runner = StructuredLLMRunner(GeminiProvider(api_key=settings.gemini_api_key), settings)
+            try:
+                summary = summary_service.generate_summary(db, runner=runner, owner_id=owner_id,
+                                                           project_id=project.id, context=summary_context)
+            except (LLMError, RateLimitError):
+                db.rollback()
+            else:
+                audit_service.record_event(
+                    db, owner_id=owner_id, project_id=project.id, entity_type="project_meta", entity_id=project.id,
+                    action="brief_summary_generated",
+                    metadata={"generated_brief_summary": {"source_hash": summary_hash, "fields": summary.model_dump()}},
+                )
+                db.commit()
+    objective = meta["brief_objective"] if "brief_objective" in manual_fields else summary.objective
+    assumptions = meta["brief_assumptions"] if "brief_assumptions" in manual_fields else summary.assumptions
+    scope_constraints = meta["brief_scope_constraints"] if "brief_scope_constraints" in manual_fields else summary.constraints
+    source_versions = {
+        source["id"]: hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+        for source in criterion_sources
+    }
+    source_hash = hashlib.sha256(
+        json.dumps(criterion_sources, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    saved_versions = meta.get("brief_criteria_sources")
+    if "brief_criteria" in meta and (saved_versions is None or saved_versions == source_versions):
+        # Human-edited criteria are retained, including an intentionally empty list.
+        criteria = meta["brief_criteria"]
+    elif "brief_criteria" not in meta and draft and draft.acceptance_criteria_json and "given_text" in draft.acceptance_criteria_json[0]:
+        criteria = draft.acceptance_criteria_json
+    else:
+        cached = meta.get("generated_criteria") or {}
+        if cached.get("source_hash") == source_hash:
+            criteria = cached["rows"]
+        else:
+            criteria = criteria_service.compose_criteria(criterion_sources)
+            if criterion_sources and settings and settings.gemini_api_key.strip():
+                runner = StructuredLLMRunner(GeminiProvider(api_key=settings.gemini_api_key), settings)
+                try:
+                    criteria = criteria_service.generate_criteria(
+                        db, runner=runner, owner_id=owner_id, project_id=project.id,
+                        sources=criterion_sources,
+                    )
+                except (LLMError, RateLimitError):
+                    db.rollback()
+                else:
+                    audit_service.record_event(
+                        db, owner_id=owner_id, project_id=project.id,
+                        entity_type="project_meta", entity_id=project.id,
+                        action="criteria_generated",
+                        metadata={"generated_criteria": {"source_hash": source_hash, "rows": criteria}},
+                    )
+                    db.commit()
+        if saved_versions is not None and "brief_criteria" in meta:
+            # Keep edits to unchanged sources, including deliberate deletions. Only
+            # add drafts for newly confirmed or changed sources.
+            unchanged = {sid for sid, version in source_versions.items() if saved_versions.get(sid) == version}
+            saved_rows = meta["brief_criteria"]
+            criteria = [row for row in saved_rows if not (row.get("finding_id") or row.get("decision_id"))
+                        or (row.get("finding_id") or row.get("decision_id")) in unchanged] + [
+                row for row in criteria if (row.get("finding_id") or row.get("decision_id")) not in unchanged
+            ]
 
     return {
         "request_id": str(project.id),
@@ -2008,14 +2215,10 @@ def _build_brief_data(
         "objective": objective,
         "confirmed_requirements": confirmed_reqs,
         "functional_requirements": functional_reqs,
-        "non_functional_requirements": [
-            {
-                "label": "Traceability",
-                "value": "All definite statements link to verbatim source spans.",
-            },
-            {"label": "Baseline Control", "value": "Approved versions are immutable snapshots."},
-        ],
+        "non_functional_requirements": [{"label": "Constraint", "value": value} for value in scope_constraints],
         "constraints": constraints,
+        "scope_constraints": scope_constraints,
+        "generated_summary": summary.model_dump(),
         "assumptions": assumptions,
         "unresolved_questions": unresolved_pool[:CLIENT_QUESTION_CAP],
         "deferred_open_questions": unresolved_pool[CLIENT_QUESTION_CAP:],
@@ -2034,6 +2237,7 @@ def _build_brief_data(
             for dl in ws["deliverables"]
         ],
         "acceptance_criteria": criteria,
+        "criteria_source_versions": source_versions,
         "open_item_count": len(unresolved_pool),
         "latest_version_number": latest_bl.baseline_number if latest_bl else None,
         "latest_version_id": str(latest_bl.id) if latest_bl else None,
@@ -2046,11 +2250,12 @@ def get_brief_adapter(
     request_id: str,
     ctx: WorkspaceContext = Depends(require_workspace),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> Response:
     project = _resolve_project(db, ctx.user.id, request_id)
     if project is None:
         return _api_error(404, "not_found", "Project request not found.")
-    return JSONResponse(content=_build_brief_data(db, ctx.user.id, project))
+    return JSONResponse(content=_build_brief_data(db, ctx.user.id, project, settings))
 
 
 @router.post("/requests/{request_id}/baselines", status_code=status.HTTP_201_CREATED)
@@ -2073,8 +2278,26 @@ def approve_baseline_adapter(
         meta_updates["brief_objective"] = payload.objective
     if payload.assumptions is not None:
         meta_updates["brief_assumptions"] = payload.assumptions
+    if payload.scope_constraints is not None:
+        meta_updates["brief_scope_constraints"] = payload.scope_constraints
+    elif payload.non_functional_requirements is not None:
+        meta_updates["brief_scope_constraints"] = payload.non_functional_requirements
+    summary_fields = {"brief_objective": "objective", "brief_scope_constraints": "constraints", "brief_assumptions": "assumptions"}
+    if any(field in meta_updates for field in summary_fields) or payload.acceptance_criteria is not None:
+        current = _build_brief_data(db, ctx.user.id, project)
+    if any(field in meta_updates for field in summary_fields):
+        manual = _project_meta(db, ctx.user.id, project.id).get("brief_summary_manual", {})
+        meta_updates["brief_summary_manual"] = {
+            **manual,
+            **{field: meta_updates[field] != current["generated_summary"][key]
+               for field, key in summary_fields.items() if field in meta_updates},
+        }
     if payload.acceptance_criteria is not None:
-        meta_updates["brief_criteria"] = [c.model_dump() for c in payload.acceptance_criteria]
+        meta_updates["brief_criteria_sources"] = current["criteria_source_versions"]
+        meta_updates["brief_criteria"] = [
+            dict(row, status=criteria_service.criterion_status(row))
+            for row in (c.model_dump() for c in payload.acceptance_criteria)
+        ]
     if meta_updates:
         audit_service.record_event(
             db,
@@ -2098,6 +2321,8 @@ def approve_baseline_adapter(
         snapshot={
             "title": payload.title,
             "objective": brief_data["objective"],
+            "constraints": brief_data["scope_constraints"],
+            "assumptions": brief_data["assumptions"],
             "sections": draft.sections_json,
             "deliverables": draft.deliverables_json,
             "acceptance_criteria": draft.acceptance_criteria_json,

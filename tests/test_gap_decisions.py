@@ -7,6 +7,108 @@ from app.services.website_patterns import website_category
 import uuid
 
 
+def test_demo_and_all_compound_gaps_have_linked_questions(client: TestClient):
+    demo = client.get("/api/v1/requests").json()[0]
+    path = f"/api/v1/requests/{demo['id']}"
+    findings = client.get(f"{path}/findings").json()
+    gaps = {f["id"] for f in findings if f["status"] in {"missing", "unclear"}}
+    ws = client.get(f"{path}/decisions").json()
+    covered = {fid for question in ws["decisions"] for fid in question["clarification_finding_ids"]}
+    assert gaps <= covered
+    assert ws["clarification_coverage"] == {"total": len(gaps), "covered": len(gaps)}
+    assert any("budget" in q["question"].lower() and "hosting" in q["question"].lower() for q in ws["decisions"])
+    assert any("exact date" in q["question"].lower() for q in ws["decisions"])
+    assert any("pages" in q["question"].lower() for q in ws["decisions"])
+
+    additional = []
+    for statement in ("Payment methods, account registration and refund policy are missing.",
+                      "Payment methods, inventory tracking and pricing are unclear."):
+        finding = client.post(f"{path}/findings", json={"type": "constraint", "status": "missing", "statement": statement}).json()
+        additional.append((finding["id"], statement))
+    ws = client.get(f"{path}/decisions").json()
+    for finding_id, statement in additional:
+        question = next(q for q in ws["decisions"] if finding_id in q["clarification_finding_ids"])
+        assert question["answer_mode"] == "text"
+        assert statement.rstrip(".") in question["question"]
+        assert any(link["decision_id"] == question["id"] for link in ws["dependencies"])
+    assert ws["clarification_coverage"] == {"total": len(gaps) + 2, "covered": len(gaps) + 2}
+
+
+def test_ai_autofill_is_an_unsaved_contextual_draft(client, test_settings, monkeypatch):
+    from app.ai.runner import StructuredLLMRunner
+    from app.api.v1.frontend_adapter import SuggestedClarification
+
+    project = client.post("/api/v1/requests", json={
+        "title": "Cake shop", "text": "Chocolate cakes are available in 7 and 9 inch sizes.", "profile": "general",
+    }).json()
+    path = f"/api/v1/requests/{project['id']}"
+    finding = client.post(f"{path}/findings", json={
+        "type": "constraint", "status": "missing", "statement": "Payment methods and pricing are unspecified.",
+    }).json()
+    workspace = client.get(f"{path}/decisions").json()
+    decision = next(d for d in workspace["decisions"] if finding["id"] in d["clarification_finding_ids"])
+    captured = []
+
+    def fake_generate(self, db, **kwargs):
+        captured.append(kwargs["user_content"])
+        assert "business owner" in kwargs["prompt"].system_instruction
+        return SuggestedClarification(answer="We accept online payment and cash on delivery. Our standard cake costs Rs 650.")
+
+    monkeypatch.setattr(StructuredLLMRunner, "run_structured", fake_generate)
+    test_settings.gemini_api_key = "mock-only"
+    response = client.post(f"/api/v1/decisions/{decision['id']}/suggest-answer", json={"draft_answer": "Our standard cake costs Rs 650."})
+    assert response.status_code == 200
+    assert "online payment" in response.json()["answer"]
+    assert decision["question"] in captured[0]
+    assert '"current_answer_draft": "Our standard cake costs Rs 650."' in captured[0]
+    assert "Rs 650" in response.json()["answer"]
+    after = next(d for d in client.get(f"{path}/decisions").json()["decisions"] if d["id"] == decision["id"])
+    assert after["review_state"] == "open"
+    assert after["answer"] is None
+    assert after["row_version"] == decision["row_version"]
+
+
+def test_compound_clarifications_are_answerable_and_leave_brief_when_resolved(client: TestClient):
+    project = client.post("/api/v1/requests", json={
+        "title": "Cake ordering", "text": "I sell chocolate cakes in 7 and 9 inch sizes, pineapple and cheese cake in the same sizes. Delivery in Nagpur.",
+        "profile": "general",
+    }).json()
+    path = f"/api/v1/requests/{project['id']}"
+    gaps = [
+        ("unclear", "The size options for Pineapple and Cheese Cake are described vaguely as 'same', which is ambiguous.", "same sizes", "7 and 9 inches for both products"),
+        ("missing", "Payment methods and pricing for the cakes are not specified.", None, "Prepaid or cash on delivery; each 7-inch cake is Rs 500 and each 9-inch cake Rs 750"),
+        ("missing", "Delivery details such as delivery fees, scheduling, and specific delivery zones within Nagpur are missing.", None, "Deliver within Nagpur, 10 AM to 6 PM, Rs 50 fee"),
+    ]
+    sources = []
+    for status, statement, quote, answer in gaps:
+        response = client.post(f"{path}/findings", json={
+            "type": "constraint", "status": status, "statement": statement, "quote": quote,
+        })
+        assert response.status_code == 201
+        sources.append((response.json()["id"], answer))
+    workspace = client.get(f"{path}/decisions").json()
+    brief = client.get(f"{path}/brief").json()
+    questions = brief["unresolved_questions"] + brief["deferred_open_questions"]
+    assert len(brief["unresolved_questions"]) <= 3
+    resolved_ids = set()
+    for finding_id, answer in sources:
+        decision = next(d for d in workspace["decisions"] if finding_id in d["clarification_finding_ids"])
+        assert decision["answer_mode"] == "text"
+        assert any(link["decision_id"] == decision["id"] for link in workspace["dependencies"])
+        assert any(q["id"] == decision["id"] for q in questions)
+        assert not any(q["id"] == finding_id for q in questions)
+        response = client.patch(f"/api/v1/decisions/{decision['id']}", json={
+            "action": "answer", "answer": answer, "row_version": decision["row_version"],
+        })
+        assert response.status_code == 200
+        workspace = response.json()
+        resolved_ids.add(decision["id"])
+    refreshed = client.get(f"{path}/brief").json()
+    remaining = refreshed["unresolved_questions"] + refreshed["deferred_open_questions"]
+    assert not any(q["id"] in resolved_ids for q in remaining)
+    assert resolved_ids <= {row.get("decision_id") for row in refreshed["acceptance_criteria"]}
+
+
 def test_booking_questions_cover_missing_and_unclear_findings(client: TestClient):
     project = client.post("/api/v1/requests", json={
         "title": "Car wash", "text": "I need a website where people can schedule their car washes",

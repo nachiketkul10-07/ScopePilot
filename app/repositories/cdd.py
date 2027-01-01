@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.cdd import Decision, DecisionTrigger
@@ -44,7 +44,10 @@ def decision_ids_using_rejected_evidence(
     if rejected:
         ids.update(db.scalars(select(Decision.id).where(
             Decision.owner_id == owner_id, Decision.project_id == project_id,
-            Decision.dedup_key.in_([f"gap:{finding_id}" for finding_id in rejected]),
+            or_(*(condition for finding_id in rejected for condition in (
+                Decision.dedup_key == f"gap:{finding_id}",
+                Decision.dedup_key.startswith(f"gap:{finding_id}:"),
+            ))),
         )))
     return ids
 

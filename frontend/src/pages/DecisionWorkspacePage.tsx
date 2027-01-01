@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -33,11 +33,15 @@ function jumpToQuestion(id: string) {
 
 export function DecisionWorkspacePage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
+  const [searchParams] = useSearchParams();
+  const requestedQuestion = searchParams.get('question');
   const [ws, setWs] = useState<DecisionsWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [detailAnswers, setDetailAnswers] = useState<Record<string, string>>({});
+  const [suggestingId, setSuggestingId] = useState<string | null>(null);
+  const [aiDrafts, setAiDrafts] = useState<Record<string, boolean>>({});
   const [showExamples, setShowExamples] = useState<Record<string, boolean>>({});
 
   const loadWorkspace = useCallback(async () => {
@@ -58,6 +62,12 @@ export function DecisionWorkspacePage() {
     loadWorkspace();
   }, [loadWorkspace]);
 
+  useEffect(() => {
+    if (!loading && ws && requestedQuestion) {
+      jumpToQuestion(requestedQuestion);
+    }
+  }, [loading, ws, requestedQuestion]);
+
   const handleDecision = async (
     dec: Decision,
     action: 'answer' | 'dismiss' | 'reopen',
@@ -71,6 +81,9 @@ export function DecisionWorkspacePage() {
         row_version: dec.row_version,
       });
       setWs(updated);
+      if (action === 'answer' || action === 'reopen') {
+        setAiDrafts((previous) => ({ ...previous, [dec.id]: false }));
+      }
       await refreshWorkspace(activeRequest?.id);
       pushToast(
         'success',
@@ -87,6 +100,19 @@ export function DecisionWorkspacePage() {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const autofillAnswer = async (dec: Decision) => {
+    setSuggestingId(dec.id);
+    try {
+      const { answer } = await api.suggestDecisionAnswer(dec.id, detailAnswers[dec.id] ?? '');
+      setDetailAnswers((previous) => ({ ...previous, [dec.id]: answer }));
+      setAiDrafts((previous) => ({ ...previous, [dec.id]: true }));
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Could not generate an AI draft.');
+    } finally {
+      setSuggestingId(null);
     }
   };
 
@@ -148,6 +174,7 @@ export function DecisionWorkspacePage() {
             <span className="font-semibold text-navy">
               {ws.decisions.filter((decision) => decision.review_state === 'open').length} unanswered questions
             </span>
+            {ws.clarification_coverage && <span className="text-xs text-ink-muted">{ws.clarification_coverage.covered}/{ws.clarification_coverage.total} unclear or missing findings have questions</span>}
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge variant="safe" labelOverride={`${ws.safe_core.length} Ready to start for now`} />
               <StatusBadge variant="on_hold" labelOverride={`${ws.on_hold.length} On hold`} />
@@ -195,7 +222,7 @@ export function DecisionWorkspacePage() {
                         }`}
                       >
                         {dec.basis === 'ai' && <Sparkles className="w-2.5 h-2.5" />}
-                        <span>{dec.from_gap ? 'Needs clarification' : dec.basis === 'ai' ? 'AI suggestion' : 'Project rule'}</span>
+                        <span>{dec.clarification_details?.length ? 'Needs clarification' : dec.basis === 'ai' ? 'AI suggestion' : 'Project rule'}</span>
                       </span>
                     </div>
                     <StatusBadge
@@ -206,6 +233,17 @@ export function DecisionWorkspacePage() {
 
                   <h3 className="text-base font-bold text-navy">{dec.question}</h3>
                   <p className="text-xs text-ink-muted mt-1 leading-relaxed">{dec.why_it_matters}</p>
+                  {!!dec.clarification_details?.length && (
+                    <div className="mt-3 rounded-lg border border-line bg-canvas p-3 text-xs text-navy">
+                      <p className="font-semibold mb-1">Details to clarify with the client</p>
+                      {dec.clarification_details.map((finding) => (
+                        <div key={finding.id} className="mt-1">
+                          <span className="font-mono font-semibold text-teal mr-1">{finding.code}</span>{finding.statement}
+                          {finding.explanation && <p className="mt-0.5 text-ink-muted">{finding.explanation}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {dec.trigger_finding_codes.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-navy">
@@ -234,22 +272,36 @@ export function DecisionWorkspacePage() {
                     <form className="mt-4 flex flex-col gap-2" onSubmit={(event) => {
                       event.preventDefault();
                       const answer = (detailAnswers[dec.id] ?? '').trim();
-                      if (answer) void handleDecision(dec, 'answer', answer);
+                      if (answer && !(aiDrafts[dec.id] && /\[[^\]]+\]/.test(answer))) void handleDecision(dec, 'answer', answer);
                     }}>
-                      <label htmlFor={`detail-${dec.id}`} className="text-xs font-medium text-ink-muted">
-                        Client clarification
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor={`detail-${dec.id}`} className="text-xs font-medium text-ink-muted">
+                          Client clarification
+                        </label>
+                        {dec.review_state === 'open' && (
+                          <button type="button" onClick={() => void autofillAnswer(dec)}
+                            disabled={suggestingId !== null || busyId === dec.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-border bg-teal-tint px-3 py-1.5 text-xs font-semibold text-teal-dark hover:bg-surface disabled:opacity-50">
+                            <Sparkles className={`w-3.5 h-3.5 ${suggestingId === dec.id ? 'animate-pulse' : ''}`} />
+                            {suggestingId === dec.id ? 'Drafting answer…' : detailAnswers[dec.id]?.trim() ? 'Complete with AI' : 'Autofill with AI'}
+                          </button>
+                        )}
+                      </div>
                       <textarea
                         id={`detail-${dec.id}`}
                         rows={2}
                         maxLength={500}
                         placeholder="Enter the specific detail from the client"
                         value={detailAnswers[dec.id] ?? ''}
+                        disabled={suggestingId === dec.id}
                         onChange={(event) => setDetailAnswers((previous) => ({ ...previous, [dec.id]: event.target.value }))}
                         className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
                       />
+                      {aiDrafts[dec.id] && (
+                        <p className="text-xs text-unclear-text">AI-generated client-style answer. These are example business choices. Review them with the real client before saving.</p>
+                      )}
                       <button type="submit"
-                        disabled={busyId === dec.id || !detailAnswers[dec.id]?.trim()}
+                        disabled={busyId === dec.id || suggestingId === dec.id || !detailAnswers[dec.id]?.trim() || (!!aiDrafts[dec.id] && /\[[^\]]+\]/.test(detailAnswers[dec.id] ?? ''))}
                         className="btn-primary-gradient self-end rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
                         Save clarification
                       </button>
