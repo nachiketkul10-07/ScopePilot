@@ -106,27 +106,30 @@ def _latest_session_for_project(
     return dict(row.metadata_json)
 
 
+def _token_entity_id(token_hash: str) -> uuid.UUID:
+    """Deterministic UUID derived from token SHA-256 for indexed AuditEvent.entity_id lookup."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"scopepilot:align:{token_hash}")
+
+
 def _find_session_by_token(
     db: Session,
     raw_token: str,
 ) -> tuple[uuid.UUID, uuid.UUID, dict[str, Any]] | None:
     target_hash = hash_token(raw_token)
-    rows = db.execute(
+    indexed_id = _token_entity_id(target_hash)
+    row = db.execute(
         select(AuditEvent)
         .where(
             AuditEvent.entity_type == ENTITY_TYPE,
+            AuditEvent.entity_id == indexed_id,
             AuditEvent.action == ACTION_STATE,
         )
         .order_by(AuditEvent.created_at.desc())
-    ).scalars().all()
-    seen_projects: set[uuid.UUID] = set()
-    for row in rows:
-        if row.project_id is None or row.project_id in seen_projects:
-            continue
-        seen_projects.add(row.project_id)
-        meta = row.metadata_json or {}
-        if isinstance(meta, dict) and meta.get("token_hash") == target_hash:
-            return row.owner_id, row.project_id, dict(meta)
+        .limit(1)
+    ).scalar_one_or_none()
+    if row is not None and row.project_id is not None and isinstance(row.metadata_json, dict):
+        if row.metadata_json.get("token_hash") == target_hash:
+            return row.owner_id, row.project_id, dict(row.metadata_json)
     return None
 
 
@@ -137,14 +140,20 @@ def _save_session(
     project_id: uuid.UUID,
     session: dict[str, Any],
 ) -> None:
+    # NEVER persist raw_token in storage — keep only SHA-256 token_hash.
+    persisted = {k: v for k, v in session.items() if k != "raw_token"}
+    token_hash = str(persisted.get("token_hash") or "")
+    entity_id = (
+        _token_entity_id(token_hash) if token_hash else uuid.UUID(persisted["session_id"])
+    )
     audit_service.record_event(
         db,
         owner_id=owner_id,
         project_id=project_id,
         entity_type=ENTITY_TYPE,
-        entity_id=uuid.UUID(session["session_id"]),
+        entity_id=entity_id,
         action=ACTION_STATE,
-        metadata=session,
+        metadata=persisted,
     )
     db.commit()
 
@@ -191,7 +200,7 @@ def _build_question_pack(
     project: Any,
 ) -> list[dict[str, Any]]:
     dec_ws = _build_decisions_workspace(db, owner_id, project)
-    brief = _build_brief_data(db, owner_id, project)
+    brief = _build_brief_data(db, owner_id, project, decisions_ws=dec_ws)
     raw_rows: list[dict[str, Any]] = []
 
     for idx, d in enumerate(dec_ws["decisions"], start=1):
@@ -380,7 +389,6 @@ def create_alignment_session(
         "session_id": session_id,
         "project_title": project.title,
         "client_name": meta.get("client_name") or "Client",
-        "raw_token": raw_token,
         "token_hash": token_hash,
         "created_at": utcnow().isoformat(),
         "expires_at": compute_expiry_iso(payload.expires_in_hours),
@@ -392,7 +400,8 @@ def create_alignment_session(
         "client_submitted": False,
     }
     _save_session(db, owner_id=owner_id, project_id=project.id, session=session)
-    return {"session": serialize_session_view(session, viewer="freelancer")}
+    # Return raw share_path strictly once on creation; never stored in DB.
+    return {"session": serialize_session_view({**session, "raw_token": raw_token}, viewer="freelancer")}
 
 
 @router.post("/requests/{request_id}/alignment/freelancer-answers")

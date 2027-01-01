@@ -414,6 +414,7 @@ export interface AlignmentSession {
   provenance_notice: string;
   match_disclaimer: string;
   share_path?: string | null;
+  share_link_active?: boolean;
   counts: {
     pending: number;
     match: number;
