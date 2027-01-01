@@ -22,6 +22,9 @@ def example_answer(question: str, options: list[str]) -> str:
         return f"“{options[0]}” — if that matches what the client wants."
     lower = question.casefold()
     examples = [
+        (r"exact sizes", "Product A and Product B both come in 7-inch and 9-inch sizes."),
+        (r"payment methods.*prices", "We accept online payment and cash on delivery. Product A costs ₹500 and Product B costs ₹750."),
+        (r"areas.*delivery fees.*receive", "We deliver within 5 km, charge ₹50, and deliver between 10 AM and 6 PM."),
         (r"deadline|launch date|website.*ready|website.*due", "We need the website ready by 15 February."),
         (r"postal codes?|delivery zones?|delivery areas?|shipping area", "We deliver only to addresses within 10 km of our store."),
         (r"opening hours|business hours|availability|time slots?", "Customers can book Monday to Friday, 10 AM to 5 PM."),

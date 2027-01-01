@@ -33,6 +33,7 @@ export function ProjectBriefPage() {
   const { activeRequest, refreshWorkspace, pushToast } = useWorkspace();
   const [brief, setBrief] = useState<BriefData | null>(null);
   const [objective, setObjective] = useState('');
+  const [constraintsText, setConstraintsText] = useState('');
   const [assumptionsText, setAssumptionsText] = useState('');
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>([]);
   const [title, setTitle] = useState('');
@@ -51,6 +52,7 @@ export function ProjectBriefPage() {
       const data = await api.getBrief(activeRequest.id);
       setBrief(data);
       setObjective(data.objective);
+      setConstraintsText(data.scope_constraints.join('\n'));
       setAssumptionsText(data.assumptions.join('\n'));
       setCriteria(
         data.acceptance_criteria.map((ac) => ({
@@ -105,7 +107,8 @@ export function ProjectBriefPage() {
     try {
       const ver = await api.approveBaseline(activeRequest.id, {
         title: title.trim() || undefined,
-        objective: objective.trim() || undefined,
+        objective: objective.trim(),
+        scope_constraints: constraintsText.split('\n').map((s) => s.trim()).filter(Boolean),
         assumptions: assumptionsText
           .split('\n')
           .map((s) => s.trim())
@@ -113,6 +116,8 @@ export function ProjectBriefPage() {
         acceptance_criteria: criteria.map((ac) => ({
           finding_id: ac.finding_id ?? null,
           finding_code: ac.finding_code ?? null,
+          decision_id: ac.decision_id ?? null,
+          decision_code: ac.decision_code ?? null,
           given_text: ac.given_text.trim() || 'To be confirmed',
           when_text: ac.when_text.trim() || 'To be confirmed',
           then_text: ac.then_text.trim() || 'To be confirmed',
@@ -152,8 +157,7 @@ export function ProjectBriefPage() {
       ...brief.functional_requirements.map((r) => `- **${r.code}:** ${r.statement}`),
       '',
       '## Constraints & Non-Functional Requirements',
-      ...brief.constraints.map((c) => `- **${c.code}:** ${c.statement}`),
-      ...brief.non_functional_requirements.map((nf) => `- **${nf.label}:** ${nf.value}`),
+      ...constraintsText.split('\n').map((s) => s.trim()).filter(Boolean).map((c) => `- ${c}`),
       '',
       '## Assumptions',
       ...assumptionsText
@@ -176,7 +180,7 @@ export function ProjectBriefPage() {
       '## Acceptance Criteria',
       ...criteria.map(
         (ac, i) =>
-          `- **${ac.finding_code || `AC-${i + 1}`} [${ac.status === 'confirmed' ? 'Confirmed' : 'To be confirmed'}]:** Given ${ac.given_text || 'To be confirmed'}, when ${ac.when_text || 'To be confirmed'}, then ${ac.then_text || 'To be confirmed'}.`,
+          `- **${ac.finding_code || ac.decision_code || `AC-${i + 1}`} [${ac.status === 'confirmed' ? 'Ready for review' : 'To be confirmed'}]:** Given ${ac.given_text || 'To be confirmed'}, when ${ac.when_text || 'To be confirmed'}, then ${ac.then_text || 'To be confirmed'}.`,
       ),
     ];
     return lines.join('\n');
@@ -215,7 +219,7 @@ export function ProjectBriefPage() {
             )}
           </div>
           <p className="text-sm text-ink-muted">
-            Edit scope summary, assumptions, and Given–When–Then acceptance criteria before explicit human approval. Incomplete items stay marked “To be confirmed”.
+            Review and edit the generated objective, constraints, assumptions, and acceptance criteria before approval.
           </p>
         </div>
 
@@ -341,8 +345,17 @@ export function ProjectBriefPage() {
                 </ul>
               </div>
               <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-navy mb-2">Constraints &amp; Non-Functional</h2>
-                <ul className="space-y-1.5 text-xs text-ink">
+                <label htmlFor="brief-constraints" className="block text-xs font-semibold uppercase tracking-wider text-navy mb-2">Constraints &amp; Non-Functional (one per line)</label>
+                <textarea
+                  id="brief-constraints"
+                  value={constraintsText}
+                  onChange={(e) => setConstraintsText(e.target.value)}
+                  rows={5}
+                  placeholder="No constraints identified yet"
+                  className="w-full p-3 rounded-xl border border-line bg-canvas text-xs leading-relaxed text-navy focus:bg-white focus:border-teal"
+                />
+                {brief.constraints.length > 0 && <p className="text-[11px] text-ink-muted mt-2">Supporting evidence</p>}
+                <ul className="space-y-1.5 text-xs text-ink mt-1">
                   {brief.constraints.map((c) => (
                     <li key={c.id} className="p-2.5 rounded-lg bg-canvas border border-line">
                       <Link
@@ -352,11 +365,6 @@ export function ProjectBriefPage() {
                         {c.code}
                       </Link>
                       <span>{c.statement}</span>
-                    </li>
-                  ))}
-                  {brief.non_functional_requirements.map((nf) => (
-                    <li key={nf.label} className="p-2.5 rounded-lg bg-canvas border border-line">
-                      <strong className="text-navy">{nf.label}:</strong> {nf.value}
                     </li>
                   ))}
                 </ul>
@@ -385,7 +393,7 @@ export function ProjectBriefPage() {
                     Acceptance Criteria (Editable Given–When–Then)
                   </h2>
                   <p className="text-[11px] text-ink-muted mt-0.5">
-                    Any blank field or “To be confirmed” text stays flagged so incomplete criteria are never silently approved as testable.
+                    Drafted from confirmed requirements and saved answers. Review or edit each test before approving the brief. Incomplete fields stay flagged.
                   </p>
                 </div>
                 <button
@@ -419,12 +427,16 @@ export function ProjectBriefPage() {
                             >
                               {ac.finding_code}
                             </Link>
+                          ) : ac.decision_code ? (
+                            <Link to={`/app/decisions?question=${encodeURIComponent(ac.decision_id || '')}`} className="font-mono text-[10px] font-semibold text-teal hover:underline" title={`Review answer ${ac.decision_code}`}>
+                              {ac.decision_code}
+                            </Link>
                           ) : (
                             <span className="font-mono text-[10px] font-semibold text-teal-dark">
                               AC-{idx + 1}
                             </span>
                           )}
-                          <StatusBadge variant={status} />
+                          <StatusBadge variant={status} labelOverride={status === 'confirmed' ? 'Ready for review' : undefined} />
                         </div>
                         <button
                           type="button"
@@ -488,7 +500,7 @@ export function ProjectBriefPage() {
                 {brief.decisions.map((d) => (
                   <Link
                     key={d.id}
-                    to="/app/decisions"
+                    to={`/app/decisions?question=${encodeURIComponent(d.id)}`}
                     className="block p-3 rounded-xl bg-canvas border border-line hover:border-teal transition-colors text-xs"
                   >
                     <div className="flex items-center justify-between mb-1">
@@ -510,7 +522,7 @@ export function ProjectBriefPage() {
                 </h2>
               </div>
               <p className="text-[11px] text-ink-muted mb-3">
-                Showing up to {questionCap} highest-priority questions for initial client follow-up.
+                Showing up to {questionCap} remaining items. Open a question to record the answer or an evidence item to review it.
                 {brief.open_item_count > questionCap && ` (${brief.open_item_count} total open items.)`}
               </p>
               <div className="flex flex-col gap-2">
@@ -519,7 +531,7 @@ export function ProjectBriefPage() {
                     key={`${q.code}-${q.id}`}
                     to={
                       q.kind === 'decision'
-                        ? '/app/decisions'
+                        ? `/app/decisions?question=${encodeURIComponent(q.id)}`
                         : `/app/evidence?highlight=${encodeURIComponent(q.code)}`
                     }
                     className="block p-2.5 rounded-lg bg-unclear-bg/60 border border-unclear-border hover:border-unclear text-xs transition-colors"
@@ -556,7 +568,7 @@ export function ProjectBriefPage() {
                           key={`def-${q.code}-${q.id}`}
                           to={
                             q.kind === 'decision'
-                              ? '/app/decisions'
+                              ? `/app/decisions?question=${encodeURIComponent(q.id)}`
                               : `/app/evidence?highlight=${encodeURIComponent(q.code)}`
                           }
                           className="block p-2 rounded-lg bg-canvas border border-line hover:border-teal text-[11px]"

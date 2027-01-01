@@ -130,6 +130,10 @@ export const api = {
     }),
 
   getDecisions: (requestId: string) => request<DecisionsWorkspace>(`/requests/${requestId}/decisions`),
+  suggestDecisionAnswer: (decisionId: string, draftAnswer: string) => request<{ answer: string }>(`/decisions/${decisionId}/suggest-answer`, {
+    method: 'POST',
+    body: JSON.stringify({ draft_answer: draftAnswer }),
+  }),
   updateDecision: (
     decisionId: string,
     payload: { action: 'answer' | 'dismiss' | 'reopen'; answer?: string; row_version: number },
@@ -146,6 +150,7 @@ export const api = {
       title?: string;
       objective?: string;
       assumptions?: string[];
+      scope_constraints?: string[];
       non_functional_requirements?: string[];
       acceptance_criteria?: {
         finding_id?: string | null;
